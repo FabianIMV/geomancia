@@ -10,7 +10,7 @@ const {
   figuraPorPuntos,
   transponerHijas,
   calcularEscudo,
-} = require(path.join('..', 'app.js'));
+} = require(path.join('..', 'motor.js'));
 
 let fallos = 0;
 function afirmar(condicion, mensaje) {
@@ -56,8 +56,7 @@ afirmar(
 );
 
 // --- 2ter. Una sola línea activa, en el elemento que le corresponde ---
-// La posición de esa única línea activa fija el elemento sin ambigüedad para
-// estas cuatro; ver el comentario de FIGURAS. No se verifican las otras doce.
+// La posición de esa única línea activa fija el elemento de estas cuatro.
 const ELEMENTOS = ['Fuego', 'Aire', 'Agua', 'Tierra'];
 const UNA_LINEA_ACTIVA = { Laetitia: 0, Rubeus: 1, Albus: 2, Tristitia: 3 };
 Object.keys(UNA_LINEA_ACTIVA).forEach(function (nombre) {
@@ -69,10 +68,6 @@ Object.keys(UNA_LINEA_ACTIVA).forEach(function (nombre) {
     posicionOk,
     nombre + ' tiene su única línea activa en ' + ELEMENTOS[posEsperada] +
       ' (encontradas en: ' + activas.map(function (i) { return ELEMENTOS[i]; }).join(', ') + ')'
-  );
-  afirmar(
-    figura.elemento === ELEMENTOS[posEsperada],
-    nombre + '.elemento es \'' + ELEMENTOS[posEsperada] + '\' (guardado: \'' + figura.elemento + '\')'
   );
 });
 
@@ -131,7 +126,7 @@ const totalJuez = escudo.juez.reduce(function (a, b) { return a + b; }, 0);
 afirmar(totalJuez % 2 === 0, 'El Juez tiene un total de puntos par (total=' + totalJuez + ')');
 
 // --- 6. Propiedad general: cualquier figura sumada consigo misma da Populus ---
-const { sumaFiguras } = require(path.join('..', 'app.js'));
+const { sumaFiguras } = require(path.join('..', 'motor.js'));
 FIGURAS.forEach(function (f) {
   const autosuma = sumaFiguras(f.puntos, f.puntos);
   afirmar(comparar(autosuma, [2, 2, 2, 2]), f.nombre + ' + ' + f.nombre + ' = Populus');

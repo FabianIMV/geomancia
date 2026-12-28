@@ -7,7 +7,7 @@ const { test, expect } = require('@playwright/test');
 const path = require('path');
 const fs = require('fs');
 
-const app = require(path.join(__dirname, '..', 'app.js'));
+const app = Object.assign({}, require('../motor.js'), require('../lectura.js'));
 
 test.describe('Matemática del escudo', () => {
   test('el Juez siempre tiene un total de puntos par', () => {
@@ -35,10 +35,10 @@ test.describe('Matemática del escudo', () => {
     // Con entradas válidas el Juez nunca sale impar, así que la guarda no se
     // puede disparar desde afuera: se comprueba que sea un throw y no un log,
     // que fue justamente la corrección pedida en la auditoría.
-    const fuente = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+    const fuente = fs.readFileSync(path.join(__dirname, '..', 'motor.js'), 'utf8');
     const guarda = fuente.slice(
       fuente.indexOf('const totalPuntosJuez'),
-      fuente.indexOf('const casas = madres.concat')
+      fuente.indexOf('casas: madres.concat')
     );
     expect(guarda).toContain('totalPuntosJuez % 2 !== 0');
     expect(guarda, 'la verificación debe cortar con throw').toContain('throw new Error');

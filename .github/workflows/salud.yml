@@ -57,7 +57,7 @@ jobs:
 
       # Se abre issue tanto si los chequeos encontraron algo como si el propio
       # workflow se rompió: un job en rojo sin aviso es justo lo que hay que
-      # evitar. failure() acá solo puede venir de otro paso, porque el chequeo
+      # evitar. failure() aquí solo puede venir de otro paso, porque el chequeo
       # tiene continue-on-error.
       - name: Abrir un issue si algo falló
         if: always() && (steps.chequeo.outcome == 'failure' || failure())

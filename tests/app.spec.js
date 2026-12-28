@@ -5,7 +5,7 @@
    como válida, pregunta arrastrada entre consultas y export incompleto. */
 
 const { test, expect } = require('@playwright/test');
-const { prepararApp, consultar, iniciarSesion, stubGemini } = require('./ayuda');
+const { prepararApp, consultar, etiquetaDelEncargo } = require('./ayuda');
 
 test.describe('Consulta completa', () => {
   test('calcula el escudo, muestra el Juez y las 12 casas', async ({ page }) => {
@@ -21,6 +21,7 @@ test.describe('Consulta completa', () => {
     await prepararApp(page);
     await page.click('#btn-comenzar');
     await page.fill('#input-pregunta', '¿Es automático?');
+    await page.selectOption('#select-tema', 'general');
     await page.click('#btn-a-generacion');
     await expect(page.locator('#zona-toque')).toHaveCount(0);
     await expect(page.locator('#selector-modo')).toHaveCount(0);
@@ -84,12 +85,52 @@ test.describe('Fallos del modelo', () => {
     await expect(page.locator('#btn-reintentar')).toBeVisible();
     // Nunca debe quedar una interpretación falsa en el estado.
     expect(await page.evaluate(() => estado.interpretacion)).toBe('');
+    // El veredicto no depende del modelo: sigue a la vista.
+    await expect(page.locator('#dictamen .dictamen-etiqueta')).not.toBeEmpty();
+  });
+
+  test('una lectura que cambia el veredicto calculado se rechaza y se vuelve a pedir', async ({ page }) => {
+    const pedidos = [];
+    await prepararApp(page, {
+      gemini: {
+        alPedir: (prompt) => {
+          pedidos.push(prompt);
+          return pedidos.length === 1
+            ? '## Respuesta directa\n**Quién sabe**\nTexto inventado.\n\n## La lectura\nTexto.'
+            : null;
+        },
+      },
+    });
+    await consultar(page, '¿Respeta el veredicto?');
+    await expect(page.locator('#interpretacion-texto')).toContainText('Primer tramo', { timeout: 20000 });
+    expect(pedidos).toHaveLength(2);
+    expect(pedidos[1]).toContain('que es el veredicto calculado');
+  });
+
+  test('una respuesta atrasada no cae sobre otra tirada', async ({ page }) => {
+    let n = 0;
+    await prepararApp(page);
+    await page.route('**generativelanguage.googleapis.com**', async (ruta) => {
+      const mio = ++n;
+      const etiqueta = etiquetaDelEncargo(ruta.request().postDataJSON().contents[0].parts[0].text);
+      if (mio === 1) await new Promise((r) => setTimeout(r, 6000));
+      await ruta.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts: [{
+          text: '## Respuesta directa\n**' + etiqueta + '**\nRespuesta número ' + mio + '.\n\n## La lectura\nTexto.' }] } }] }) }).catch(() => {});
+    });
+    await consultar(page, 'primera');
+    await page.click('#btn-nueva-consulta');
+    await consultar(page, 'segunda');
+    await expect(page.locator('#interpretacion-texto')).toContainText('número 2', { timeout: 20000 });
+    await page.waitForTimeout(3500);
+    await expect(page.locator('#interpretacion-texto')).toContainText('número 2');
+    expect(await page.evaluate(() => estado.interpretacion)).toContain('número 2');
   });
 
   test('el error real de la API queda visible para diagnosticar', async ({ page }) => {
     await prepararApp(page, { gemini: { fallar: true } });
     await consultar(page, '¿Se ve el error?');
-    await expect(page.locator('#interpretacion-estado')).toContainText('Último error', { timeout: 60000 });
+    await expect(page.locator('#interpretacion-estado')).toContainText('estado 400', { timeout: 60000 });
   });
 });
 
@@ -151,6 +192,42 @@ test.describe('Sin bitácora configurada', () => {
     await expect(page.locator('#interpretacion-texto h4').first()).toBeVisible({ timeout: 20000 });
     await expect(page.locator('#bloque-guardado')).toBeHidden();
     expect(errores).toEqual([]);
+  });
+});
+
+test.describe('Tema y sentido de la pregunta', () => {
+  test('no deja tirar sin elegir el tema', async ({ page }) => {
+    await prepararApp(page);
+    await page.click('#btn-comenzar');
+    await page.fill('#input-pregunta', '¿Resulta el proyecto?');
+    await page.click('#btn-a-generacion');
+    await expect(page.locator('#error-pregunta')).toContainText('Elige el tema');
+    await expect(page.locator('#pantalla-pregunta.activa')).toBeVisible();
+  });
+
+  test('sugiere qué significa un sí y respeta lo que se elija a mano', async ({ page }) => {
+    await prepararApp(page);
+    await page.click('#btn-comenzar');
+    await page.selectOption('#select-tema', 'trabajo');
+    await page.fill('#input-pregunta', '¿Me van a despedir?');
+    await expect(page.locator('#select-sentido')).toHaveValue('terminar');
+    await page.selectOption('#select-sentido', 'concretar');
+    await page.fill('#input-pregunta', '¿Me van a despedir este mes?');
+    await expect(page.locator('#select-sentido')).toHaveValue('concretar');
+    // En un asunto oculto el sí siempre es "hay algo": no hay nada que elegir.
+    await page.selectOption('#select-tema', 'oculto');
+    await expect(page.locator('#bloque-sentido')).toBeHidden();
+  });
+
+  test('el veredicto en pantalla es el que calcula el motor', async ({ page }) => {
+    await prepararApp(page);
+    await consultar(page, '¿Me van a despedir?', 'trabajo');
+    const esperado = await page.evaluate(() => dictaminar(estado.escudo, 'trabajo', 'terminar').etiqueta);
+    await expect(page.locator('#dictamen .dictamen-etiqueta')).toHaveText(esperado);
+    await expect(page.locator('#dictamen .dictamen-sentido')).toContainText('se termina, se pierde');
+    await expect(page.locator('#interpretacion-texto')).toContainText('Respuesta directa', { timeout: 20000 });
+    // Lo que se guarda lleva el cálculo, para poder auditarlo después.
+    expect(await page.evaluate(() => estado.interpretacion)).toContain('## Cómo se calculó');
   });
 });
 

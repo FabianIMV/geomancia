@@ -3,7 +3,7 @@
 /* Cuenta, guardado opcional, verificación posterior, borrado y respaldo. */
 
 const { test, expect } = require('@playwright/test');
-const { prepararApp, consultar, iniciarSesion, stubGemini } = require('./ayuda');
+const { prepararApp, consultar, iniciarSesion, stubGemini, etiquetaDelEncargo } = require('./ayuda');
 
 test.describe('Acceso', () => {
   test('rechaza credenciales incorrectas con un mensaje accionable', async ({ page }) => {
@@ -192,7 +192,8 @@ test.describe('Hilos', () => {
   // anti-alucinación rechazaría cualquiera que no esté en la tirada.
   const LECTURA_DE_HILO = [
     '## Respuesta directa',
-    '**Sí, pero…** el asunto sigue inclinándose igual que la vez pasada.',
+    '**@@VEREDICTO@@**',
+    'El asunto sigue inclinándose igual que la vez pasada.',
     '',
     '## La lectura',
     'La sentencia se sostiene y el camino no cambió de signo.',
@@ -271,7 +272,7 @@ test.describe('Hilos', () => {
     expect(prompt).toContain('Me llamaron para una segunda entrevista.');
     expect(prompt).toContain('¿Conviene insistir con ellos?');
     // El escudo de hoy sigue estando, y es el que juzga.
-    expect(prompt).toContain('--- ESCUDO COMPLETO ---');
+    expect(prompt).toContain('--- CARTA DE 12 CASAS ---');
     // El proxy rechaza por encima de 20000; el constructor recorta antes.
     expect(prompt.length).toBeLessThanOrEqual(18000);
   });
@@ -419,7 +420,10 @@ test.describe('Proxy de interpretación', () => {
       await ruta.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ texto: '### Veredicto\nLo dijo el proxy.' }),
+        body: JSON.stringify({
+          texto: '## Respuesta directa\n**' + etiquetaDelEncargo(JSON.parse(req.postData()).prompt) +
+            '**\nLo dijo el proxy.\n\n## La lectura\nTexto.',
+        }),
       });
     });
     // Si el cliente llamara a Gemini directo, este stub lo delataría.
@@ -450,15 +454,65 @@ test.describe('Proxy de interpretación', () => {
   });
 
   test('el límite diario se muestra tal cual, sin caer a la clave propia', async ({ page }) => {
-    test.setTimeout(90000); // la app reintenta tres veces antes de rendirse
-    await page.route('**/functions/v1/interpretar', (ruta) => ruta.fulfill({
-      status: 429, contentType: 'application/json',
-      body: JSON.stringify({ error: 'Llegaste al límite de 40 consultas por día. Vuelve mañana.', limite_alcanzado: true }),
-    }));
+    let pedidos = 0;
+    await page.route('**/functions/v1/interpretar', (ruta) => {
+      pedidos++;
+      return ruta.fulfill({
+        status: 429, contentType: 'application/json',
+        body: JSON.stringify({ error: 'Llegaste al límite de 40 consultas por día. Vuelve mañana.', limite_alcanzado: true }),
+      });
+    });
     await prepararApp(page);
     await iniciarSesion(page);
     await consultar(page, '¿Respeta el límite?');
     await expect(page.locator('#interpretacion-estado')).toContainText('límite de 40', { timeout: 60000 });
+    expect(pedidos, 'insistir no levanta el límite').toBe(1);
+  });
+
+  test('con cuenta no se pide la clave de Gemini', async ({ page }) => {
+    await prepararApp(page, { sinClave: true });
+    await iniciarSesion(page);
+    await page.click('#btn-comenzar');
+    await expect(page.locator('#pantalla-pregunta.activa')).toBeVisible();
+  });
+
+  test('sin cuenta y sin clave, sí se pide', async ({ page }) => {
+    await prepararApp(page, { sinClave: true });
+    await page.click('#btn-comenzar');
+    await expect(page.locator('#pantalla-clave.activa')).toBeVisible({ timeout: 10000 });
+  });
+});
+
+test.describe('Lecturas guardadas con versiones anteriores', () => {
+  // Una fila como las de julio de 2026: escudo correcto, lectura sin las
+  // secciones nuevas y con nombres de la tabla equivocada.
+  const FILA_ANTIGUA = {
+    id: 'vieja', creada_en: '2026-07-25T03:00:00Z', origen_id: null, pregunta: '¿Resulta el proyecto?',
+    tema_id: 'trabajo', tema_etiqueta: 'Trabajo / carrera', casa_tema: 10,
+    madres: [[1, 1, 2, 1], [2, 1, 1, 2], [2, 2, 1, 2], [2, 2, 2, 2]],
+    interpretacion: '### Veredicto del Juez\nEl Juez es Cauda Draconis y Tristitia lo acompaña.',
+    acierto: 'sin_verificar', resultado_real: null,
+  };
+
+  test('se abren intactas, con aviso y con el veredicto de hoy al lado', async ({ page }) => {
+    await prepararApp(page);
+    await iniciarSesion(page);
+    await page.evaluate((fila) => {
+      const e = calcularEscudo(fila.madres);
+      window.__filas.push(Object.assign({}, fila, {
+        hijas: e.hijas, sobrinas: e.sobrinas, testigo_derecho: e.testigoDerecho,
+        testigo_izquierdo: e.testigoIzquierdo, juez: e.juez, reconciliador: e.reconciliador, casas: e.casas,
+      }));
+    }, FILA_ANTIGUA);
+
+    await page.click('#btn-bitacora');
+    await page.click('.entrada-bitacora > summary');
+    await expect(page.locator('.entrada-cuerpo .interpretacion-texto')).toContainText('Cauda Draconis y Tristitia');
+    await expect(page.locator('.aviso-lectura-antigua')).toContainText('Tristitia');
+    await page.click('.bloque-recalculo > summary');
+    await expect(page.locator('.bloque-recalculo .dictamen-etiqueta')).not.toBeEmpty();
+    // Mirar no escribe: la fila sigue igual que como llegó.
+    expect(await page.evaluate(() => window.__filas[0].interpretacion)).toBe(FILA_ANTIGUA.interpretacion);
   });
 });
 

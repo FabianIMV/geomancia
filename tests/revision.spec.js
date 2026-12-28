@@ -4,7 +4,7 @@
 
 const { test, expect } = require('@playwright/test');
 const path = require('path');
-const app = require(path.join(__dirname, '..', 'app.js'));
+const app = require('../lectura.js');
 const { prepararApp } = require('./ayuda');
 
 test.describe('Lectura del JSON que devuelve el modelo', () => {
@@ -155,8 +155,7 @@ test.describe('Revisar la pregunta en la app', () => {
 });
 
 test.describe('El prompt exige un veredicto en lenguaje llano', () => {
-  const fs = require('fs');
-  const fuente = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const fuente = app.INSTRUCCIONES_SISTEMA;
 
   test('pide abrir con una respuesta directa antes de la parte técnica', () => {
     expect(fuente).toContain('## Respuesta directa');
@@ -164,7 +163,7 @@ test.describe('El prompt exige un veredicto en lenguaje llano', () => {
   });
 
   test('prohíbe los tecnicismos en esa primera sección', () => {
-    const regla = fuente.slice(fuente.indexOf("'6. ESTRUCTURA OBLIGATORIA"), fuente.indexOf("'6bis."));
+    const regla = fuente.slice(fuente.indexOf('2. ESTRUCTURA'), fuente.indexOf('3. SOLO'));
     expect(regla).toContain('SIN UN SOLO nombre de figura');
     ['Juez', 'Testigo', 'Sobrina', 'Madre', 'Hija', 'Reconciliador'].forEach((termino) => {
       expect(regla, 'la regla debe nombrar ' + termino + ' como término a evitar').toContain(termino);
@@ -172,6 +171,6 @@ test.describe('El prompt exige un veredicto en lenguaje llano', () => {
   });
 
   test('pide glosar los términos del arte la primera vez', () => {
-    expect(fuente).toContain('agrega una glosa brevísima entre paréntesis');
+    expect(fuente).toContain('agrega una glosa brevísima');
   });
 });

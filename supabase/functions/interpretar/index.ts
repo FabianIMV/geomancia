@@ -9,12 +9,17 @@
    que nadie agote la cuota.
    ========================================================================== */
 
-const MODELOS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest'];
+// Mantener iguales a los de lectura.js: hay un test que lo comprueba. Se fijan
+// versiones estables y se deja un alias al medio como red, por si Google retira
+// alguna.
+const MODELOS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite'];
+const NIVEL_DE_RAZONAMIENTO = 'medium';
+const TOPE_DE_SALIDA = 12288;
 const LIMITE_DIARIO = Number(Deno.env.get('LIMITE_CONSULTAS_DIARIAS') ?? '40');
-// Con el razonamiento encendido cada modelo tarda más; Supabase corta la
-// función a los 150 s, y la cadena de tres modelos tiene que caber.
-const TIMEOUT_MS = 45000;
-const PRESUPUESTO_RAZONAMIENTO = 3072;
+// Supabase corta la función a los 150 s. Los modelos comparten un plazo total
+// menor, para alcanzar a responder con el motivo real si ninguno contesta.
+const PLAZO_TOTAL_MS = 135000;
+const TIMEOUT_POR_MODELO_MS = 60000;
 const LARGO_MAXIMO_PROMPT = 20000;
 
 const CORS = {
@@ -30,46 +35,35 @@ function responder(cuerpo: unknown, estado = 200): Response {
   });
 }
 
-/* Llama a un modelo concreto. `conThinking` permite reintentar sin
-   thinkingConfig: algunos modelos lo rechazan con un 400 genérico que no
-   menciona el campo. */
+class ErrorDeGemini extends Error {
+  constructor(mensaje: string, readonly estado = 0) {
+    super(mensaje);
+  }
+}
+
+/* Llama a un modelo concreto. `conRazonamiento` permite reintentar sin esa
+   configuración: no todos los modelos la aceptan y responden 400. */
 async function llamarModelo(
   modelo: string,
   apiKey: string,
   prompt: string,
-  conThinking: boolean,
+  conRazonamiento: boolean,
+  plazoMs: number,
 ): Promise<string> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`;
+  const generationConfig: Record<string, unknown> = { maxOutputTokens: TOPE_DE_SALIDA };
+  if (conRazonamiento) generationConfig.thinkingConfig = { thinkingLevel: NIVEL_DE_RAZONAMIENTO };
 
-  // Mismos valores que app.js (llamarGeminiConModelo): temperatura baja porque
-  // es una lectura atada a datos, y razonamiento encendido — con
-  // thinkingBudget 0 el modelo escribía sin cruzar las posiciones y se
-  // equivocaba. El razonamiento sale del mismo tope de tokens de salida.
-  const generationConfig: Record<string, unknown> = {
-    temperature: 0.4,
-    topP: 0.9,
-    maxOutputTokens: conThinking ? 12288 : 8192,
-  };
-  if (conThinking) generationConfig.thinkingConfig = { thinkingBudget: PRESUPUESTO_RAZONAMIENTO };
-
-  const controlador = new AbortController();
-  const temporizador = setTimeout(() => controlador.abort(), TIMEOUT_MS);
-
-  let respuesta: Response;
-  try {
-    respuesta = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig }),
-      signal: controlador.signal,
-    });
-  } finally {
-    clearTimeout(temporizador);
-  }
+  const respuesta = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig }),
+    signal: AbortSignal.timeout(plazoMs),
+  });
 
   if (!respuesta.ok) {
     const cuerpo = await respuesta.text().catch(() => '');
-    throw new Error(`Gemini (${modelo}) estado ${respuesta.status} — ${cuerpo.slice(0, 300)}`);
+    throw new ErrorDeGemini(`Gemini (${modelo}) estado ${respuesta.status}: ${cuerpo.slice(0, 300)}`, respuesta.status);
   }
 
   const datos = await respuesta.json();
@@ -93,26 +87,22 @@ async function llamarModelo(
   return texto;
 }
 
-// Recorre la cadena de modelos; ante un 400 reintenta el mismo sin thinkingConfig.
+/* Recorre los modelos en orden dentro del plazo total. Ante un 400 prueba el
+   mismo modelo sin la configuración de razonamiento. */
 async function pedirInterpretacion(apiKey: string, prompt: string): Promise<string> {
+  const limite = Date.now() + PLAZO_TOTAL_MS;
   let ultimoError: Error | null = null;
 
   for (const modelo of MODELOS) {
-    try {
-      return await llamarModelo(modelo, apiKey, prompt, true);
-    } catch (err) {
-      const error = err as Error;
-      console.error(`Falló ${modelo}:`, error.message);
-      ultimoError = error;
-
-      if (/thinking|invalid.?argument|estado 400/i.test(error.message)) {
-        try {
-          return await llamarModelo(modelo, apiKey, prompt, false);
-        } catch (err2) {
-          const error2 = err2 as Error;
-          console.error(`Falló ${modelo} también sin thinkingConfig:`, error2.message);
-          ultimoError = error2;
-        }
+    for (const conRazonamiento of [true, false]) {
+      const restante = limite - Date.now();
+      if (restante < 5000) throw ultimoError ?? new Error('Se agotó el tiempo de espera.');
+      try {
+        return await llamarModelo(modelo, apiKey, prompt, conRazonamiento, Math.min(restante, TIMEOUT_POR_MODELO_MS));
+      } catch (err) {
+        ultimoError = err as Error;
+        console.error(`Falló ${modelo}:`, ultimoError.message);
+        if (!(err instanceof ErrorDeGemini) || err.estado !== 400) break;
       }
     }
   }

@@ -10,28 +10,22 @@ astrológicas.
 
 ## Cómo funciona
 
-1. El consultante formula una pregunta concreta y elige el tema/casa relevante.
-2. Se generan las 16 líneas del escudo automáticamente, con `crypto.getRandomValues`
-   (generador criptográfico del sistema, sin sesgo de módulo) — no hay nada que trazar a mano.
-3. El sitio calcula algorítmicamente Hijas, Sobrinas, Testigos, Juez y Reconciliador, y arma
-   la carta de casas. Una verificación interna corta la tirada (`throw`) si el Juez sale con
-   un total de puntos impar, cosa que la aritmética nunca debería permitir.
-4. Se pide la interpretación a Gemini con instrucciones estrictas de geomante hermético:
-   veredicto condicionado (no determinista), cobertura obligatoria de Juez + Testigos +
-   Reconciliador + casa del tema, y prohibición explícita de nombrar figuras que no estén en
-   la tirada. Un validador propio (`figurasAlucinadas`) rechaza y reintenta si el modelo
-   menciona una figura ajena al escudo. **No hay lectura de respaldo**: si el modelo falla
-   tras los reintentos, se muestra el error y se deja reintentar — nunca se inventa un
-   veredicto ni se guarda una interpretación vacía como si fuera válida.
-5. Si el consultante tiene sesión, puede guardar la lectura en su bitácora privada (Supabase)
-   y, más tarde, registrar qué ocurrió realmente para medir el acierto del oráculo.
-6. Un asunto se puede **seguir en el tiempo**. Desde la bitácora, "Seguir este asunto" abre una
-   consulta nueva —con su propio escudo, porque el de entonces ya cumplió— cuya interpretación se
-   pide con las consultas anteriores del hilo a la vista: pregunta, Juez, veredicto y qué ocurrió
-   realmente. Se puede encadenar tantas veces como haga falta. Cada paso queda colgando de la
-   consulta raíz, se verifica y se exporta igual que las demás.
-7. La lectura se puede copiar con el formato ya renderizado (para pegarla con títulos y
-   negritas en notas del celular) o exportar junto con toda la bitácora en Markdown o JSON.
+1. Escribes una pregunta concreta, eliges el tema y confirmas qué significa un "sí". Eso último evita
+   respuestas al revés en preguntas como "¿me van a despedir?".
+2. La app traza las 16 líneas con `crypto.getRandomValues` y calcula el escudo completo y la carta de
+   casas.
+3. **El código decide el veredicto** (`motor.js`): perfección, figura en la casa del tema, Juez con sus
+   Testigos, aspectos y Reconciliador. Se muestra de inmediato, con sus razones y sin depender de la
+   IA. Las reglas, sus fuentes y los puntos donde los autores no coinciden están en
+   [docs/METODO.md](docs/METODO.md).
+4. Gemini recibe el veredicto ya calculado y lo explica en relación con la pregunta (`lectura.js`). Si
+   nombra una figura ausente, cambia el veredicto o pone una figura en la casa equivocada, la lectura
+   se descarta y se pide de nuevo. No hay lectura de respaldo: si falla, se informa el error.
+5. Con sesión, puedes guardar la lectura en tu bitácora privada y registrar después qué ocurrió, para
+   medir el acierto.
+6. **Seguir un asunto.** "Seguir este asunto" abre una consulta nueva, con su propio escudo, que tiene a
+   la vista las anteriores del hilo.
+7. La lectura se copia con formato, y la bitácora se exporta en Markdown o JSON.
 
 ## Arquitectura
 
@@ -55,8 +49,9 @@ astrológicas.
 ```
 
 - **El sitio es estático**: no hay servidor propio. Vive en GitHub Pages.
-- **La lógica de negocio (matemática del escudo, prompt, validación) corre en el
-  navegador**, en `app.js`. Es auditable por cualquiera que abra el código.
+- **La lógica corre en el navegador**: `motor.js` calcula el escudo y el veredicto, `lectura.js` arma el
+  prompt y valida la respuesta, y `app.js` maneja las pantallas. Es auditable por cualquiera que abra
+  el código.
 - **Supabase** cubre tres roles: autenticación, base de datos con Row Level Security, y el
   proxy de la clave de Gemini (Edge Function). Es el único servicio de backend del proyecto.
 - **Gemini** solo se llama desde dos lugares: directo desde el navegador (si no hay sesión,
@@ -95,17 +90,13 @@ sumaría infraestructura sin resolver un problema que hoy exista.
 ```bash
 node scripts/verify-figures.js   # figuras, casas y un caso fijo del escudo
 npm install
-npm test                          # verificación + suite de Playwright (84 tests)
+npm test                          # verificación + suite de Playwright
 ```
 
-La suite de tests (`tests/`) simula Gemini y Supabase con dobles locales — no necesita
-claves ni red para correr — y cubre: la matemática del escudo sobre las 65.536 combinaciones
-posibles de Madres, la validación anti-alucinación, que la aleatoriedad no tenga sesgo de
-módulo, los recorridos completos de la app (consulta, Markdown renderizado, exportación), la
-autenticación, el guardado/borrado en la bitácora, los hilos de consulta (que cada paso trace
-una tirada nueva, que el prompt lleve la memoria de las anteriores, que salir del hilo deje la
-consulta suelta y que borrar la raíz se lleve el hilo), el filtro y el orden de la bitácora, y
-que el proxy de Gemini se use cuando está disponible y se degrade a la clave propia cuando no.
+La suite (`tests/`) simula Gemini y Supabase con dobles locales, así que no necesita claves ni red.
+Cubre el escudo y el veredicto sobre las 65.536 combinaciones posibles de Madres, cartas de ejemplo
+calculadas a mano, la validación de la lectura, los recorridos de la app, la cuenta, la bitácora y sus
+hilos, y el paso del proxy a la clave propia.
 
 El despliegue (`deploy.yml`) depende de que esta suite pase — un error de sintaxis o una
 regresión no llegan a publicarse.
@@ -127,7 +118,7 @@ igual que un sitio sin cuenta ni bitácora, pidiendo la clave de Gemini a cada p
 1. Crear un proyecto en [supabase.com](https://supabase.com) (plan gratuito).
 2. Cargar en `config.js` la **Project URL** y la **anon key** (Project Settings → Data API).
 3. Desactivar **"Confirm email"** en Authentication → Sign In / Providers → Email (el acceso
-   es con email + contraseña, no con enlace mágico — ver `PENDIENTE.md` para el porqué).
+   es con email + contraseña, no con enlace mágico — ver [docs/NOTAS-TECNICAS.md](docs/NOTAS-TECNICAS.md) para el porqué).
 4. Cargar en **GitHub → Settings → Secrets and variables → Actions** estos secretos:
 
    | Secreto | De dónde sale |
@@ -150,18 +141,21 @@ su propia clave de Gemini: las consultas pasan por el proxy.
 **cifrado con GPG** (el repo es público y el volcado incluye usuarios, hashes de
 contraseñas y la bitácora). Usa los mismos secretos de Supabase más `RESPALDO_CLAVE`
 (una frase larga y aleatoria; guárdala también fuera de GitHub, sin ella el respaldo no
-sirve). Se salta si falta alguno. Para restaurar: `gpg -d respaldos/datos.sql.gpg > datos.sql`.
+sirve). Se salta si falta alguno. GitHub apaga los workflows programados tras 60 días sin commits:
+si pasa, se reactiva en la pestaña Actions. Para restaurar: `gpg -d respaldos/datos.sql.gpg > datos.sql`.
 
 ## Estructura del repositorio
 
 ```
 index.html                          Estructura de las pantallas del flujo
 style.css                           Estética mobile-first (paleta tierra/arena/cobre)
-app.js                              Datos, matemática del escudo, UI, IA, bitácora
+motor.js                            Escudo, tablas y veredicto (sin pantalla ni red)
+lectura.js                          Prompt, validación y llamada a Gemini
+app.js                              Pantallas, cuenta y bitácora
 config.js                           URL y anon key de Supabase (públicas por diseño)
 manifest.json, sw.js, icono-*.png   PWA instalable, con caché para uso sin conexión
 scripts/verify-figures.js           Verificación programática del escudo
-tests/                              Suite de Playwright (escudo, app, bitácora)
+tests/                              Suite de Playwright
 playwright.config.js, package.json  Configuración de los tests
 
 supabase/migrations/                Esquema de la base, versionado
@@ -171,7 +165,9 @@ supabase/functions/interpretar/     Edge Function: proxy de la clave de Gemini
 .github/workflows/deploy.yml        Deploy a GitHub Pages (depende de ci.yml)
 .github/workflows/ci.yml            Tests en cada push/PR
 .github/workflows/supabase.yml      Migraciones + despliegue de la Edge Function
-.github/workflows/backup.yml        Volcado semanal de la base al repo
+.github/workflows/backup.yml        Volcado semanal cifrado de la base al repo
+.github/workflows/salud.yml         Revisión del sitio, la API y la función
 
-PENDIENTE.md                        Traspaso: qué falta, decisiones y trampas conocidas
+docs/METODO.md                      Reglas de lectura, fuentes y desacuerdos
+docs/NOTAS-TECNICAS.md              Decisiones y trampas conocidas
 ```

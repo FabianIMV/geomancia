@@ -19,7 +19,7 @@
    milisegundos en un sitio de este tamaño.
    ========================================================================== */
 
-const VERSION = 'geomancia-v4';
+const VERSION = 'geomancia-v5';
 
 // Rutas relativas al alcance del service worker, para que funcione tanto en la
 // raíz del dominio como en un subdirectorio de GitHub Pages.
@@ -27,6 +27,8 @@ const ARCHIVOS_BASE = [
   './',
   './index.html',
   './style.css',
+  './motor.js',
+  './lectura.js',
   './app.js',
   './config.js',
   './manifest.json',
