@@ -59,13 +59,13 @@
     <div class="contenedor centrado">
       <h2>Tu clave de la API de Gemini</h2>
       <p class="guia">
-        Este oráculo llama directamente a la API de Gemini desde tu navegador, así que
-        necesita tu propia clave para funcionar.
+        Si entras con tu cuenta no la necesitas. Sin cuenta, el oráculo llama a Gemini
+        desde tu navegador y usa tu propia clave.
       </p>
       <p class="explicacion">
         La clave se guarda solo en el almacenamiento local de este navegador. No se publica,
-        no se commitea y no se envía a ningún servidor propio — únicamente viaja a la API de
-        Gemini al generar cada interpretación. Podés cambiarla o borrarla cuando quieras.
+        no se sube y no se envía a ningún servidor propio — únicamente viaja a la API de
+        Gemini al generar cada interpretación. Puedes cambiarla o borrarla cuando quieras.
       </p>
 
       <label for="input-api-key">Clave de la API de Gemini</label>
@@ -73,7 +73,7 @@
       <p class="error" id="error-api-key" hidden>Pega una clave antes de continuar.</p>
 
       <p class="nota-api-key">
-        ¿No tenés una? Conseguila gratis en
+        ¿No tienes una? Consíguela en
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.
       </p>
 
@@ -90,11 +90,11 @@
     <div class="contenedor centrado">
       <h2>Tu bitácora privada</h2>
       <p class="guia">
-        Entrá con tu cuenta para guardar cada tirada y verificar después qué pasó
+        Entra con tu cuenta para guardar cada tirada y verificar después qué pasó
         realmente. Es la forma de medir si el oráculo acierta.
       </p>
       <p class="explicacion">
-        Tus consultas son privadas — solo vos podés leerlas.
+        Tus consultas son privadas — solo tú puedes leerlas.
       </p>
 
       <p class="error" id="error-sesion" hidden></p>
@@ -110,7 +110,7 @@
         <button type="button" id="btn-ver-password" class="btn-ver-password" aria-label="Mostrar contraseña">Ver</button>
       </div>
       <p class="nota-api-key">
-        Si el celular autocompletó la contraseña, tocá "Ver" antes de entrar para confirmar que es la correcta —
+        Si el celular autocompletó la contraseña, toca "Ver" antes de entrar para confirmar que es la correcta —
         Safari y Chrome guardan contraseñas por separado y a veces sugieren una distinta.
       </p>
 
@@ -150,7 +150,7 @@
       <div class="bloque-exportar" id="bloque-exportar" hidden>
         <h3>Respaldo</h3>
         <p class="explicacion">
-          Descargá toda tu bitácora. El Markdown es para leer y guardar; el JSON
+          Descarga toda tu bitácora. El Markdown es para leer y guardar; el JSON
           conserva cada tirada tal cual, para recuperarla o analizarla después.
         </p>
         <div class="fila-botones">
@@ -183,6 +183,14 @@
 
       <label for="select-tema">Tema del asunto</label>
       <select id="select-tema"></select>
+
+      <div id="bloque-sentido" class="bloque-sentido">
+        <label for="select-sentido">Un «sí» a tu pregunta significa que…</label>
+        <select id="select-sentido">
+          <option value="concretar">el asunto se concreta, sigue o resulta</option>
+          <option value="terminar">el asunto se termina, se pierde o no resulta</option>
+        </select>
+      </div>
 
       <p class="error" id="error-pregunta" hidden>Escribe una pregunta antes de continuar.</p>
 
@@ -227,21 +235,11 @@
 
       <div class="cartel-hilo" id="cartel-hilo-resultado" hidden></div>
 
-      <h2>El Juez</h2>
-      <div id="juez-destacado" class="juez-destacado"></div>
-
-      <details class="bloque-escudo" open>
-        <summary>Escudo completo</summary>
-        <div id="escudo-completo"></div>
-      </details>
-
-      <details class="bloque-casas">
-        <summary>Carta de casas</summary>
-        <div id="carta-casas" class="carta-casas"></div>
-      </details>
+      <h2>El veredicto</h2>
+      <div id="dictamen" class="dictamen"></div>
 
       <div class="bloque-interpretacion">
-        <h3>Interpretación</h3>
+        <h3>La lectura</h3>
 
         <div id="interpretacion-cargando" class="interpretacion-cargando" hidden>
           <div id="figura-cargando" class="figura-cargando" aria-hidden="true"></div>
@@ -258,6 +256,19 @@
         </div>
       </div>
 
+      <h3 class="titulo-carta">El Juez</h3>
+      <div id="juez-destacado" class="juez-destacado"></div>
+
+      <details class="bloque-escudo" open>
+        <summary>Escudo completo</summary>
+        <div id="escudo-completo"></div>
+      </details>
+
+      <details class="bloque-casas">
+        <summary>Carta de casas</summary>
+        <div id="carta-casas" class="carta-casas"></div>
+      </details>
+
       <div class="fila-botones fila-botones-final">
         <button id="btn-copiar-md" class="btn btn-secundario">Copiar lectura</button>
         <button id="btn-nueva-interpretacion" class="btn btn-secundario">Nueva interpretación</button>
@@ -272,6 +283,8 @@
 <script src="https://browser.sentry-cdn.com/8.55.2/bundle.min.js" crossorigin="anonymous"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.min.js"></script>
 <script src="config.js"></script>
+<script src="motor.js"></script>
+<script src="lectura.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

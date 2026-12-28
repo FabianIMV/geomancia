@@ -46,7 +46,9 @@ jobs:
         if: steps.secretos.outputs.listos == 'si'
         uses: supabase/setup-cli@v3
         with:
-          version: latest
+          # Fija a propósito: con "latest", la versión 3 cambió el destino por
+          # defecto a la base local y dejó el respaldo sin correr dos meses.
+          version: 3.8.0
 
       - name: Enlazar el proyecto
         if: steps.secretos.outputs.listos == 'si'
@@ -70,7 +72,7 @@ jobs:
           volcar() {
             destino="$1"; shift
             for intento in 1 2 3 4 5; do
-              if supabase db dump "$@" -f "$destino.tmp"; then
+              if supabase db dump --remote "$@" -f "$destino.tmp"; then
                 mv "$destino.tmp" "$destino"
                 return 0
               fi
@@ -86,6 +88,11 @@ jobs:
           # Los volcados en claro quedan fuera del checkout, en $RUNNER_TEMP.
           volcar "$RUNNER_TEMP/volcado/datos.sql" --data-only
           volcar "$RUNNER_TEMP/volcado/esquema.sql"
+          # Un volcado sin la bitácora no es un respaldo: que se note.
+          grep -q 'consultas' "$RUNNER_TEMP/volcado/esquema.sql" || {
+            echo "::error::El volcado no trae la tabla de consultas."
+            exit 1
+          }
 
       - name: Cifrar
         if: steps.secretos.outputs.listos == 'si'

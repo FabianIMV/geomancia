@@ -6,3 +6,4 @@ informe-salud.txt
 
 # Volcados en claro de la base: solo se commitean cifrados (*.gpg)
 respaldos/*.sql
+supabase/.temp/

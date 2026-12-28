@@ -3,12 +3,15 @@
 /* Utilidades compartidas por los tests: dobles de Gemini y de Supabase, para
    probar la app entera sin depender de servicios externos ni de claves. */
 
-// Texto de interpretación deliberadamente SIN nombres de figuras: el validador
-// anti-alucinación rechaza cualquier figura que no esté en el escudo, y el
-// escudo es aleatorio en cada tirada.
+// Texto deliberadamente SIN nombres de figuras: el escudo es aleatorio y la
+// revisión rechaza cualquiera que no esté en él. @@VEREDICTO@@ se reemplaza por
+// la etiqueta que trae el encargo, como haría un modelo que obedece.
 const INTERPRETACION_DE_PRUEBA = [
-  '### Veredicto del Juez',
+  '## Respuesta directa',
+  '**@@VEREDICTO@@**',
   'El asunto se inclina con **firmeza**, aunque con *matices*.',
+  '',
+  '## La lectura',
   '',
   '---',
   '',
@@ -20,20 +23,19 @@ const INTERPRETACION_DE_PRUEBA = [
   'Cierra de manera condicionada.',
 ].join('\n');
 
+function etiquetaDelEncargo(prompt) {
+  return ((prompt || '').match(/\nEtiqueta: (.+)/) || [])[1] || '';
+}
+
 async function stubGemini(page, opciones) {
   opciones = opciones || {};
   await page.route('**generativelanguage.googleapis.com**', async function (ruta) {
     // `alPedir` deja mirar el prompt que se mandó (para verificar que un
     // seguimiento lleve la memoria de la tirada) y devolver un texto distinto.
-    let texto = opciones.texto;
+    let texto = opciones.texto || INTERPRETACION_DE_PRUEBA;
+    const cuerpo = ruta.request().postDataJSON() || {};
+    const prompt = (cuerpo.contents && cuerpo.contents[0].parts[0].text) || '';
     if (opciones.alPedir) {
-      let cuerpo = null;
-      try {
-        cuerpo = ruta.request().postDataJSON();
-      } catch (err) {
-        cuerpo = null;
-      }
-      const prompt = (cuerpo && cuerpo.contents && cuerpo.contents[0].parts[0].text) || '';
       const propuesto = opciones.alPedir(prompt);
       if (propuesto) texto = propuesto;
     }
@@ -53,7 +55,7 @@ async function stubGemini(page, opciones) {
       body: JSON.stringify({
         candidates: [{
           finishReason: 'STOP',
-          content: { parts: [{ text: texto || INTERPRETACION_DE_PRUEBA }] },
+          content: { parts: [{ text: texto.replace('@@VEREDICTO@@', etiquetaDelEncargo(prompt)) }] },
         }],
       }),
     });
@@ -193,9 +195,11 @@ async function prepararApp(page, opciones) {
   } else if (opciones.sentryBundle === null) {
     await page.route('**/bundle.min.js', function (ruta) { return ruta.abort(); });
   }
-  await page.addInitScript(function () {
-    localStorage.setItem('geomancia_gemini_api_key', 'CLAVE-DE-PRUEBA');
-  });
+  if (opciones.sinClave !== true) {
+    await page.addInitScript(function () {
+      localStorage.setItem('geomancia_gemini_api_key', 'CLAVE-DE-PRUEBA');
+    });
+  }
   await page.goto('/index.html', { waitUntil: 'domcontentloaded' });
   await pasarUmbral(page);
 }
@@ -204,7 +208,7 @@ async function prepararApp(page, opciones) {
 async function consultar(page, pregunta, tema) {
   await page.click('#btn-comenzar');
   await page.fill('#input-pregunta', pregunta || '¿Sigue en pie el asunto?');
-  if (tema) await page.selectOption('#select-tema', tema);
+  await page.selectOption('#select-tema', tema || 'trabajo');
   await page.click('#btn-a-generacion');
   await page.waitForSelector('#pantalla-resultado.activa', { timeout: 20000 });
 }
@@ -219,6 +223,7 @@ async function iniciarSesion(page, email) {
 
 module.exports = {
   INTERPRETACION_DE_PRUEBA,
+  etiquetaDelEncargo,
   prepararApp,
   consultar,
   iniciarSesion,

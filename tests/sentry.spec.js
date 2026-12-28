@@ -25,7 +25,7 @@ test.describe('Saneado de datos sensibles', () => {
     expect(limpio).toContain('[INTERPRETACION]');
   });
 
-  test('borra la clave de Gemini de la URL, que viaja en la query', () => {
+  test('borra una clave que aparezca en una URL', () => {
     const url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
       'gemini-flash-latest:generateContent?key=AIzaSyD-ejemplo-de-clave-secreta-123';
     const limpio = app.limpiarDatosSensibles(url, {});
@@ -98,6 +98,7 @@ test.describe('Activación de Sentry', () => {
     await prepararApp(page);
     await page.click('#btn-comenzar');
     await page.fill('#input-pregunta', '¿Anda sin Sentry?');
+    await page.selectOption('#select-tema', 'general');
     await page.click('#btn-a-generacion');
     await page.waitForSelector('#pantalla-resultado.activa', { timeout: 20000 });
     expect(errores).toEqual([]);

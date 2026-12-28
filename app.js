@@ -1,14 +1,15 @@
 'use strict';
 
 /* ==========================================================================
-   CONFIGURACIÓN
+   LA APP: PANTALLAS, SESIÓN Y BITÁCORA
+
+   El cálculo vive en motor.js y el texto de la lectura en lectura.js. Los tres
+   se cargan en ese orden desde index.html.
    ========================================================================== */
 
-// Se prueban en orden: si un modelo falla (red, 404, respuesta vacía) se pasa al siguiente.
-const GEMINI_MODEL_CANDIDATES = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest'];
-
-function construirUrlGemini(modelo) {
-  return 'https://generativelanguage.googleapis.com/v1beta/models/' + modelo + ':generateContent';
+// En Node (tests) no hay scripts previos: el motor y la lectura se cargan aquí.
+if (typeof window === 'undefined' && typeof require === 'function') {
+  Object.assign(globalThis, require('./motor.js'), require('./lectura.js'));
 }
 
 // La clave de Gemini la aporta cada usuario y vive solo en su navegador.
@@ -45,7 +46,7 @@ function borrarApiKey() {
 
    El punto delicado es la privacidad. Las preguntas de una consulta son datos
    íntimos, y por defecto Sentry captura mucho contexto: registros de consola,
-   URLs de las peticiones (¡la de Gemini lleva la clave en la query!) y los
+   URLs de las peticiones y los
    textos de los errores, que en esta app pueden incluir la interpretación.
    Por eso todo pasa por un saneado antes de salir del navegador.
    ========================================================================== */
@@ -113,25 +114,6 @@ function reportarError(err, dondeOcurrio, contexto) {
     });
   } catch (fallo) {
     console.warn('No se pudo reportar el error a Sentry:', fallo);
-  }
-}
-
-/* Igual que reportarError, pero para algo que NO es un fallo: un aviso de
-   avisosDeInterpretacion (asignación cruzada, figura del hilo sin aclarar).
-   No bloquea nada — esto es solo para medir con qué frecuencia dispara antes
-   de decidir si hace falta UI para mostrarlo o si es puro ruido. Pasa por el
-   mismo beforeSend que reportarError, así que el saneado de datos sensibles
-   se aplica igual. */
-function reportarAviso(mensaje, contexto) {
-  if (typeof window === 'undefined' || !window.Sentry || !window.Sentry.captureMessage) return;
-  try {
-    window.Sentry.captureMessage(mensaje, {
-      level: 'info',
-      tags: { donde: 'interpretacion.aviso' },
-      extra: contexto || {},
-    });
-  } catch (fallo) {
-    console.warn('No se pudo reportar el aviso a Sentry:', fallo);
   }
 }
 
@@ -205,7 +187,7 @@ async function probarSentry() {
   mostrar('Probando…');
 
   if (typeof window === 'undefined' || !window.Sentry) {
-    mostrar('⚠ El script de Sentry no cargó. Revisá la conexión, o si algo (un bloqueador de anuncios, modo privado) frena browser.sentry-cdn.com.');
+    mostrar('⚠ El script de Sentry no cargó. Revisa la conexión, o si algo (un bloqueador de anuncios, modo privado) frena browser.sentry-cdn.com.');
     return;
   }
   if (typeof window.Sentry.captureException !== 'function') {
@@ -343,7 +325,7 @@ async function crearCuenta(email, contrasena) {
   if (!data.session) {
     throw new Error(
       'La cuenta se creó pero quedó pendiente de confirmación por correo. ' +
-      'Desactivá "Confirm email" en Supabase (Authentication → Sign In / Providers → Email) para entrar directo.'
+      'Desactiva "Confirm email" en Supabase (Authentication → Sign In / Providers → Email) para entrar directo.'
     );
   }
 }
@@ -432,674 +414,22 @@ async function guardarVerificacion(id, resultadoReal, acierto) {
 }
 
 /* ==========================================================================
-   DATOS: LAS 16 FIGURAS GEOMÁNTICAS
-   Cada figura: 4 filas [cabeza, cuello, cuerpo, pies].
-   1 = punto simple (impar / activo). 2 = punto doble (par / pasivo).
-
-   `puntos` — CORREGIDO. La tabla original (primer commit del proyecto,
-   nunca revisada) asignaba binarios equivocados: solo Via y Populus
-   coincidían con la correspondencia real. Se reescribió entera y se
-   verificó con dos propiedades estructurales independientes, ambas
-   comprobadas en scripts/verify-figures.js:
-     (a) las únicas figuras verticalmente simétricas son Populus, Via,
-         Coniunctio y Carcer;
-     (b) Laetitia, Rubeus, Albus y Tristitia son las únicas con una sola
-         línea activa, en Fuego, Aire, Agua y Tierra respectivamente.
-   Los binarios guardados en Supabase nunca estuvieron mal: la matemática
-   del escudo (calcularEscudo) es correcta y no se toca. Lo que estaba mal
-   es esta tabla de nombres, y por lo tanto el texto que la IA generaba a
-   partir de ella. Las consultas ya guardadas pueden mostrar ahora un
-   escudo con nombres distintos de los que menciona su propia
-   interpretación — es exactamente lo esperado, no un dato corrupto (ver
-   interpretacionDesactualizada más abajo).
-
-   `elemento` — PARCIALMENTE CORREGIDO. Se corrigieron los cuatro casos que
-   la propiedad (b) determina sin ambigüedad (Laetitia=Fuego, Rubeus=Aire,
-   Albus=Agua, Tristitia=Tierra: la posición de su única línea activa lo
-   fija). Las otras doce quedan con el valor de la tabla original, SIN
-   VERIFICAR: la atribución elemental (y la planetaria, en las 16) varía
-   entre tradiciones (Agrippa, Golden Dawn, la escuela árabe) y no se
-   deriva matemáticamente del binario. Decidir una fuente para esas doce es
-   una tarea aparte. `planeta`, `signo`, `naturaleza`, `significado` y
-   `traduccion` tampoco están verificados contra ninguna fuente.
-   ========================================================================== */
-
-const FIGURAS = [
-  {
-    id: 'via',
-    nombre: 'Via',
-    traduccion: 'El Camino',
-    puntos: [1, 1, 1, 1],
-    elemento: 'Agua',
-    planeta: 'Luna',
-    signo: 'Piscis',
-    naturaleza: 'neutra-contextual',
-    significado:
-      'Todo en movimiento: nada se fija todavía. Indica cambio, tránsito o un asunto en curso ' +
-      'cuyo resultado depende de la dirección que tome, no de una fuerza propia.',
-  },
-  {
-    id: 'populus',
-    nombre: 'Populus',
-    traduccion: 'El Pueblo',
-    puntos: [2, 2, 2, 2],
-    elemento: 'Agua',
-    planeta: 'Luna',
-    signo: 'Cáncer',
-    naturaleza: 'neutra-contextual',
-    significado:
-      'Una masa pasiva que refleja lo que la rodea. No decide ni actúa por sí misma: amplifica ' +
-      'la naturaleza de las figuras vecinas y depende del contexto para inclinarse.',
-  },
-  {
-    id: 'fortuna-major',
-    nombre: 'Fortuna Major',
-    traduccion: 'La Fortuna Mayor',
-    puntos: [2, 2, 1, 1],
-    elemento: 'Tierra',
-    planeta: 'Sol',
-    signo: 'Leo',
-    naturaleza: 'favorable',
-    significado:
-      'Éxito sólido que se construye desde dentro. Fuerza interior, protección y una ventaja ' +
-      'que llega temprano y sostiene el asunto hasta el final.',
-  },
-  {
-    id: 'fortuna-minor',
-    nombre: 'Fortuna Minor',
-    traduccion: 'La Fortuna Menor',
-    puntos: [1, 1, 2, 2],
-    elemento: 'Fuego',
-    planeta: 'Sol',
-    signo: 'Leo',
-    naturaleza: 'favorable',
-    significado:
-      'Éxito rápido pero volátil: una ventaja que llega desde fuera y favorece lo inmediato. ' +
-      'Buena para lo urgente, poco fiable si el asunto exige estabilidad de largo plazo.',
-  },
-  {
-    id: 'acquisitio',
-    nombre: 'Acquisitio',
-    traduccion: 'La Ganancia',
-    puntos: [2, 1, 2, 1],
-    elemento: 'Fuego',
-    planeta: 'Júpiter',
-    signo: 'Sagitario',
-    naturaleza: 'favorable',
-    significado:
-      'Expansión y acumulación. Ganancia material, de estatus o de oportunidad que crece ' +
-      'hacia afuera; una de las figuras más directamente favorables para obtener.',
-  },
-  {
-    id: 'amissio',
-    nombre: 'Amissio',
-    traduccion: 'La Pérdida',
-    puntos: [1, 2, 1, 2],
-    elemento: 'Tierra',
-    planeta: 'Venus',
-    signo: 'Tauro',
-    naturaleza: 'neutra-contextual',
-    significado:
-      'Salida de recursos. Desfavorable si la pregunta busca retener o ganar; favorable si busca ' +
-      'soltar una deuda, una carga o un vínculo que ya no conviene sostener.',
-  },
-  {
-    id: 'albus',
-    nombre: 'Albus',
-    traduccion: 'El Blanco',
-    puntos: [2, 2, 1, 2],
-    elemento: 'Agua',
-    planeta: 'Mercurio',
-    signo: 'Géminis',
-    naturaleza: 'favorable',
-    significado:
-      'Claridad tras la turbulencia. Calma, negociación e inteligencia que resuelven el asunto ' +
-      'sin choque directo; un alivio modesto pero real.',
-  },
-  {
-    id: 'rubeus',
-    nombre: 'Rubeus',
-    traduccion: 'El Rojo',
-    puntos: [2, 1, 2, 2],
-    elemento: 'Aire',
-    planeta: 'Marte',
-    signo: 'Escorpio',
-    naturaleza: 'desfavorable',
-    significado:
-      'Impulso y confusión. Advierte contra decisiones tomadas por deseo desordenado o ' +
-      'calentura; el asunto se mancha si se fuerza antes de tiempo.',
-  },
-  {
-    id: 'puella',
-    nombre: 'Puella',
-    traduccion: 'La Niña',
-    puntos: [1, 2, 1, 1],
-    elemento: 'Aire',
-    planeta: 'Venus',
-    signo: 'Libra',
-    naturaleza: 'favorable',
-    significado:
-      'Armonía y diplomacia. Resuelve por afinidad y belleza más que por fuerza: favorable en lo ' +
-      'social y lo afectivo, aunque puede quedarse en la superficie del asunto.',
-  },
-  {
-    id: 'puer',
-    nombre: 'Puer',
-    traduccion: 'El Niño',
-    puntos: [1, 1, 2, 1],
-    elemento: 'Fuego',
-    planeta: 'Marte',
-    signo: 'Aries',
-    naturaleza: 'neutra-contextual',
-    significado:
-      'Energía, iniciativa y valentía. Favorable si el asunto exige actuar ya; desfavorable si ' +
-      'exige paciencia, porque empuja a la precipitación.',
-  },
-  {
-    id: 'coniunctio',
-    nombre: 'Coniunctio',
-    traduccion: 'La Unión',
-    puntos: [2, 1, 1, 2],
-    elemento: 'Tierra',
-    planeta: 'Mercurio',
-    signo: 'Virgo',
-    naturaleza: 'neutra-contextual',
-    significado:
-      'Encuentro y mezcla. Une dos asuntos, personas o caminos mediante un intermediario; su ' +
-      'valor depende por completo de la naturaleza de lo que se está uniendo.',
-  },
-  {
-    id: 'carcer',
-    nombre: 'Carcer',
-    traduccion: 'La Cárcel',
-    puntos: [1, 2, 2, 1],
-    elemento: 'Tierra',
-    planeta: 'Saturno',
-    signo: 'Capricornio',
-    naturaleza: 'desfavorable',
-    significado:
-      'Bloqueo estructural. Un límite que no cede por voluntad: el asunto queda contenido, ' +
-      'retrasado o atado a una condición externa que no se puede saltar.',
-  },
-  {
-    id: 'tristitia',
-    nombre: 'Tristitia',
-    traduccion: 'La Tristeza',
-    puntos: [2, 2, 2, 1],
-    elemento: 'Tierra',
-    planeta: 'Saturno',
-    signo: 'Acuario',
-    naturaleza: 'desfavorable',
-    significado:
-      'Peso y restricción. Indica un cierre doloroso o una carga que se prolonga, aunque en ' +
-      'ciertos contextos señala la profundidad necesaria antes de soltar algo.',
-  },
-  {
-    id: 'laetitia',
-    nombre: 'Laetitia',
-    traduccion: 'La Alegría',
-    puntos: [1, 2, 2, 2],
-    elemento: 'Fuego',
-    planeta: 'Júpiter',
-    signo: 'Piscis',
-    naturaleza: 'favorable',
-    significado:
-      'Alivio y resolución positiva. Algo que se eleva después de la tensión; buen augurio, ' +
-      'especialmente para asuntos que estaban estancados.',
-  },
-  {
-    id: 'caput-draconis',
-    nombre: 'Caput Draconis',
-    traduccion: 'Cabeza del Dragón',
-    puntos: [2, 1, 1, 1],
-    elemento: 'Tierra',
-    planeta: 'Nodo Norte',
-    signo: 'Virgo',
-    naturaleza: 'favorable',
-    significado:
-      'Comienzo propicio. Una puerta que se abre: entrada de algo nuevo y beneficioso al ' +
-      'asunto, punto de inicio favorable más que de resultado final.',
-  },
-  {
-    id: 'cauda-draconis',
-    nombre: 'Cauda Draconis',
-    traduccion: 'Cola del Dragón',
-    puntos: [1, 1, 1, 2],
-    elemento: 'Fuego',
-    planeta: 'Nodo Sur',
-    signo: 'Sagitario',
-    naturaleza: 'desfavorable',
-    significado:
-      'Cierre abrupto. Salida o ruptura repentina: advierte que el asunto termina de forma ' +
-      'disruptiva o que conviene soltarlo antes de que lo haga por su cuenta.',
-  },
-];
-
-const FIGURAS_POR_PATRON = {};
-FIGURAS.forEach(function (f) { FIGURAS_POR_PATRON[f.puntos.join('')] = f; });
-
-function figuraPorPuntos(puntos) {
-  const clave = puntos.join('');
-  const figura = FIGURAS_POR_PATRON[clave];
-  if (!figura) throw new Error('Patrón de figura desconocido: ' + clave);
-  return figura;
-}
-
-/* ==========================================================================
-   DATOS: LAS 12 CASAS
-   ========================================================================== */
-
-const CASAS = [
-  { numero: 1, nombre: 'El consultante', significado: 'El consultante, su cuerpo y su estado actual.' },
-  { numero: 2, nombre: 'Dinero', significado: 'Dinero, posesiones, objetos perdidos.' },
-  { numero: 3, nombre: 'Hermanos y viajes cortos', significado: 'Hermanos, comunicaciones, viajes cortos.' },
-  { numero: 4, nombre: 'Hogar', significado: 'Hogar, padre, raíces, final del asunto.' },
-  { numero: 5, nombre: 'Hijos y placer', significado: 'Hijos, placer, creatividad.' },
-  { numero: 6, nombre: 'Salud y trabajo', significado: 'Salud, trabajo cotidiano, subordinados.' },
-  { numero: 7, nombre: 'Pareja y socios', significado: 'Pareja, socios, adversarios declarados.' },
-  { numero: 8, nombre: 'Pérdidas y lo oculto', significado: 'Muerte, pérdidas, dinero ajeno, lo oculto del otro.' },
-  { numero: 9, nombre: 'Viajes largos', significado: 'Viajes largos, estudios superiores, espiritualidad, ley.' },
-  { numero: 10, nombre: 'Carrera', significado: 'Carrera, reputación, autoridad, resultado público.' },
-  { numero: 11, nombre: 'Amigos', significado: 'Amigos, redes, esperanzas.' },
-  { numero: 12, nombre: 'Enemigos ocultos', significado: 'Enemigos ocultos, cárcel, autosabotaje, lo escondido.' },
-];
-
-const TEMAS = [
-  { id: 'trabajo', etiqueta: 'Trabajo / carrera', casa: 10 },
-  { id: 'dinero', etiqueta: 'Dinero / objeto perdido', casa: 2 },
-  { id: 'pareja', etiqueta: 'Pareja / socio', casa: 7 },
-  { id: 'salud', etiqueta: 'Salud', casa: 6 },
-  { id: 'viaje', etiqueta: 'Viaje', casa: 9 },
-  { id: 'hogar', etiqueta: 'Hogar / familia', casa: 4 },
-  { id: 'pleito', etiqueta: 'Pleito / contrato', casa: 7 },
-  { id: 'oculto', etiqueta: 'Asunto oculto', casa: 12 },
-  { id: 'general', etiqueta: 'General (solo el Juez)', casa: null },
-];
-
-/* ==========================================================================
-   VALENCIA DE CADA FIGURA SEGÚN EL TEMA
-
-   La `naturaleza` de FIGURAS es genérica, y aplicada a ciegas produce
-   errores de lectura: Amissio (Venus) es mala para retener dinero pero
-   clásicamente buena en el amor, donde significa dar y entregarse; leerla
-   como "pérdida del vínculo" en una pregunta de pareja es usar su sentido
-   material en una pregunta afectiva. Esta tabla da la valencia por tema.
-
-   Fuente: lectura conservadora de J. M. Greer, "The Art and Practice of
-   Geomancy", y de Agrippa. Regla: si una celda no es clara en esas fuentes,
-   queda NEUTRA y no se inventa. Lo que no figura en `temas` toma `base`.
-   Las notas explican el porqué cuando la valencia contradice la intuición
-   o depende de lo que se busque.
-   ========================================================================== */
-
-const VALENCIA = {
-  'Acquisitio': {
-    base: 'favorable',
-    temas: { salud: 'neutra', oculto: 'neutra' },
-    notas: { salud: 'Ganar también puede ser ganar la enfermedad: no se toma como buena señal sin más.' },
-  },
-  'Amissio': {
-    base: 'desfavorable',
-    temas: { pareja: 'favorable', salud: 'neutra', viaje: 'neutra', oculto: 'neutra', general: 'neutra' },
-    notas: {
-      pareja: 'Figura de Venus: en el amor significa dar y entregarse al otro, no perder el vínculo. No leerla como ruptura.',
-      salud: 'Favorable si se trata de dejar atrás una enfermedad; desfavorable si se teme perder fuerzas.',
-      dinero: 'Lo que entra se va: malo para ganar o recuperar.',
-    },
-  },
-  'Fortuna Major': {
-    base: 'favorable',
-    temas: {},
-    notas: { general: 'Éxito que se sostiene y llega por mérito propio; más lento que rápido.' },
-  },
-  'Fortuna Minor': {
-    base: 'favorable',
-    temas: { hogar: 'neutra', pareja: 'neutra' },
-    notas: {
-      viaje: 'Favorece lo que pasa y se mueve rápido.',
-      hogar: 'Ayuda poco a lo que debe durar.',
-      pareja: 'Ayuda poco a lo que debe durar.',
-    },
-  },
-  'Laetitia': { base: 'favorable', temas: {}, notas: {} },
-  'Tristitia': {
-    base: 'desfavorable',
-    temas: { hogar: 'neutra', oculto: 'neutra' },
-    notas: { hogar: 'Buena para lo que se construye y se asienta en la tierra (casa, terreno); mala para la alegría del hogar.' },
-  },
-  'Puella': {
-    base: 'favorable',
-    temas: { pleito: 'neutra' },
-    notas: { pareja: 'Especialmente buena en el amor.', pleito: 'Favorece la paz y el acuerdo, no la pelea.' },
-  },
-  'Puer': {
-    base: 'neutra',
-    temas: { pleito: 'favorable', salud: 'desfavorable', hogar: 'desfavorable' },
-    notas: { pleito: 'Buena para el combate y la confrontación.', salud: 'Fiebre, inflamación, golpes.' },
-  },
-  'Rubeus': {
-    base: 'desfavorable',
-    temas: {},
-    notas: { general: 'Mala en todo asunto bueno; solo "favorece" lo que ya es destructivo.' },
-  },
-  'Albus': {
-    base: 'favorable',
-    temas: { pleito: 'neutra' },
-    notas: { pleito: 'Paz y negociación; débil si hay que pelear.' },
-  },
-  'Coniunctio': {
-    base: 'neutra',
-    temas: { pareja: 'favorable' },
-    notas: {
-      pareja: 'Unión: buena para juntarse o asociarse.',
-      dinero: 'Ayuda a encontrar un objeto perdido; neutra para ganar dinero.',
-      general: 'Buena con lo bueno, mala con lo malo: une lo que haya.',
-    },
-  },
-  'Carcer': {
-    base: 'desfavorable',
-    temas: { hogar: 'favorable', dinero: 'neutra', trabajo: 'neutra', pareja: 'neutra', oculto: 'neutra' },
-    notas: {
-      hogar: 'Estabilidad y retención: lo que se tiene se conserva.',
-      dinero: 'Bueno para retener o guardar, malo para ganar más.',
-      trabajo: 'Retiene lo que hay; no abre nada nuevo.',
-      pareja: 'Ata: puede ser compromiso o encierro según el caso.',
-      viaje: 'Contraria a moverse: el viaje se traba o no sale.',
-    },
-  },
-  'Caput Draconis': {
-    base: 'favorable',
-    temas: { oculto: 'neutra' },
-    notas: { general: 'Buena para empezar algo: abre una puerta.' },
-  },
-  'Cauda Draconis': {
-    base: 'desfavorable',
-    temas: { salud: 'neutra', oculto: 'neutra' },
-    notas: { general: 'Buena solo para terminar o salir de algo.', salud: 'Buena si se trata de que algo termine o se vaya.' },
-  },
-  'Populus': {
-    base: 'neutra',
-    temas: {},
-    notas: { general: 'Refleja lo que la rodea: buena con lo bueno, mala con lo malo.' },
-  },
-  'Via': {
-    base: 'desfavorable',
-    temas: { viaje: 'favorable', salud: 'neutra', pleito: 'neutra', oculto: 'neutra', general: 'neutra' },
-    notas: {
-      viaje: 'Favorece viajes y cambios.',
-      hogar: 'Contraria a la permanencia: algo se mueve o se va.',
-      general: 'Cambio: favorece lo que debe moverse, desfavorece lo que debe quedarse.',
-    },
-  },
-};
-
-/* Valencia de una figura para un tema concreto, con su nota si la hay. */
-function valenciaPara(nombre, temaId) {
-  const v = VALENCIA[nombre];
-  if (!v) return { valencia: 'neutra', nota: '' };
-  const valencia = (temaId && v.temas[temaId]) || v.base;
-  const nota = (temaId && v.notas[temaId]) || v.notas.general || '';
-  return { valencia: valencia, nota: nota };
-}
-
-/* ==========================================================================
-   MATEMÁTICA DEL ESCUDO
-   ========================================================================== */
-
-function sumaFila(a, b) {
-  const paridadA = a % 2; // 1 => impar, 0 => par
-  const paridadB = b % 2;
-  return paridadA === paridadB ? 2 : 1;
-}
-
-function sumaFiguras(figA, figB) {
-  return figA.map(function (v, i) { return sumaFila(v, figB[i]); });
-}
-
-function transponerHijas(madres) {
-  const hijas = [];
-  for (let fila = 0; fila < 4; fila++) {
-    hijas.push(madres.map(function (m) { return m[fila]; }));
-  }
-  return hijas;
-}
-
-function calcularEscudo(madres) {
-  const hijas = transponerHijas(madres);
-
-  const sobrinas = [
-    sumaFiguras(madres[0], madres[1]),
-    sumaFiguras(madres[2], madres[3]),
-    sumaFiguras(hijas[0], hijas[1]),
-    sumaFiguras(hijas[2], hijas[3]),
-  ];
-
-  const testigoDerecho = sumaFiguras(sobrinas[0], sobrinas[1]);
-  const testigoIzquierdo = sumaFiguras(sobrinas[2], sobrinas[3]);
-  const juez = sumaFiguras(testigoDerecho, testigoIzquierdo);
-  const reconciliador = sumaFiguras(juez, madres[0]);
-
-  const totalPuntosJuez = juez.reduce(function (a, b) { return a + b; }, 0);
-  if (totalPuntosJuez % 2 !== 0) {
-    // El Juez debe tener siempre un total de puntos par. Si esto se dispara,
-    // hay un error en la aritmética del escudo y no se debe continuar la tirada.
-    throw new Error('Verificación de escudo fallida: el Juez tiene un total de puntos impar (' + totalPuntosJuez + '). La aritmética del escudo es inconsistente.');
-  }
-
-  const casas = madres.concat(hijas, sobrinas);
-
-  return {
-    madres: madres,
-    hijas: hijas,
-    sobrinas: sobrinas,
-    testigoDerecho: testigoDerecho,
-    testigoIzquierdo: testigoIzquierdo,
-    juez: juez,
-    reconciliador: reconciliador,
-    casas: casas,
-  };
-}
-
-/* Todas las posiciones del escudo con su etiqueta: ['Madre 1', puntos], etc.
-   Base para la lista blanca/negra del prompt, las repeticiones y la revisión
-   de asignaciones por casa. */
-function posicionesDeEscudo(escudo, casas) {
-  const pares = [];
-  escudo.madres.forEach(function (f, i) { pares.push(['Madre ' + (i + 1), f]); });
-  escudo.hijas.forEach(function (f, i) { pares.push(['Hija ' + (i + 1), f]); });
-  escudo.sobrinas.forEach(function (f, i) { pares.push(['Sobrina ' + (i + 1), f]); });
-  pares.push(['Testigo Derecho', escudo.testigoDerecho]);
-  pares.push(['Testigo Izquierdo', escudo.testigoIzquierdo]);
-  pares.push(['Juez', escudo.juez]);
-  pares.push(['Reconciliador', escudo.reconciliador]);
-  (casas || []).forEach(function (f, i) { pares.push(['Casa ' + (i + 1), f]); });
-  return pares;
-}
-
-/* Qué figura se repite, calculado en JavaScript y no por el modelo.
-
-   Madre N, Hija N y Sobrina N SON las casas N, N+4 y N+8: la misma figura
-   en el mismo lugar, no dos apariciones. La versión anterior las contaba
-   dos veces ("Madre 1" y "Casa 1") e inflaba cualquier figura de las doce
-   primeras posiciones; el modelo leía "aparece 5 veces" donde había 2. Por
-   eso se cuenta solo sobre las 12 casas, y aparte se dice si los Testigos,
-   el Juez o el Reconciliador coinciden con alguna figura de casa. */
-function repeticionesReales(casas, escudo) {
-  const porFigura = {};
-  casas.forEach(function (puntos, i) {
-    const nombre = figuraPorPuntos(puntos).nombre;
-    (porFigura[nombre] = porFigura[nombre] || []).push(i + 1);
-  });
-
-  const enCasas = Object.keys(porFigura)
-    .filter(function (n) { return porFigura[n].length > 1; })
-    .sort(function (a, b) { return porFigura[b].length - porFigura[a].length || porFigura[a][0] - porFigura[b][0]; })
-    .map(function (n) { return { figura: n, casas: porFigura[n] }; });
-
-  const coincidencias = [
-    ['Testigo Derecho', escudo.testigoDerecho],
-    ['Testigo Izquierdo', escudo.testigoIzquierdo],
-    ['Juez', escudo.juez],
-    ['Reconciliador', escudo.reconciliador],
-  ].map(function (par) {
-    const nombre = figuraPorPuntos(par[1]).nombre;
-    return { posicion: par[0], figura: nombre, casas: porFigura[nombre] || [] };
-  }).filter(function (c) { return c.casas.length > 0; });
-
-  return { enCasas: enCasas, coincidencias: coincidencias };
-}
-
-function detectarRepeticiones(escudo, casas) {
-  const r = repeticionesReales(casas, escudo);
-  const lineas = r.enCasas.map(function (x) {
-    return x.figura + ' está en ' + x.casas.length + ' casas: ' +
-      x.casas.map(function (c) { return 'Casa ' + c; }).join(', ') + '.';
-  });
-  r.coincidencias.forEach(function (c) {
-    lineas.push('El ' + c.posicion + ' (' + c.figura + ') es la misma figura que ' +
-      c.casas.map(function (n) { return 'la Casa ' + n; }).join(' y ') + '.');
-  });
-  return lineas;
-}
-
-/* Reconciliador = Juez + Madre 1. Por aritmética hay dos casos en que no
-   dice nada nuevo: con Madre 1 = Populus sale idéntico al Juez, y con
-   Juez = Madre 1 sale siempre Populus. En esos casos no se interpreta. */
-function reconciliadorInformativo(escudo) {
-  const madre1 = figuraPorPuntos(escudo.madres[0]).nombre;
-  const juez = figuraPorPuntos(escudo.juez).nombre;
-  if (madre1 === 'Populus') {
-    return { informativo: false, motivo: 'La Madre 1 es Populus, así que el Reconciliador repite al Juez.' };
-  }
-  if (juez === madre1) {
-    return { informativo: false, motivo: 'El Juez es igual a la Madre 1, así que el Reconciliador sale Populus por aritmética.' };
-  }
-  return { informativo: true, motivo: '' };
-}
-
-/* Las dos casas vecinas, con vuelta: la 12 es vecina de la 1. */
-function casasAdyacentes(casa) {
-  return [casa === 1 ? 12 : casa - 1, casa === 12 ? 1 : casa + 1];
-}
-
-/* Perfección entre el significador del consultante (casa 1) y el del asunto
-   (casa del tema, Q): dice si el asunto llega a concretarse. Se evalúa en
-   este orden y gana el primer modo que se cumple:
-     1. ocupación   — la misma figura en la casa 1 y en la Q;
-     2. conjunción  — la figura de la 1 en una vecina de Q, o la de Q en una
-                      vecina de la 1 (sin contar las casas 1 y Q mismas);
-     3. mutación    — las dos figuras juntas en un par de casas vecinas en
-                      otra parte de la carta (fuera de la 1 y la Q);
-     4. traslación  — una tercera figura en una vecina de la 1 y también en
-                      una vecina de Q (dos casas distintas: la figura tiene
-                      que repetirse para hacer de puente);
-     5. negación    — ninguno de los anteriores.
-   Devuelve { modo, figura, casas }; `figura` y `casas` dicen qué la produce.
-   Sin casa del tema (consulta general) no hay perfección que calcular. */
-function calcularPerfeccion(casas, casaTema) {
-  if (!casaTema || casaTema === 1) return { modo: 'no_aplica', figura: null, casas: [] };
-
-  const fig = function (n) { return figuraPorPuntos(casas[n - 1]).nombre; };
-  const consultante = fig(1);
-  const asunto = fig(casaTema);
-  const fueraDe = function (excluidas) {
-    return function (n) { return excluidas.indexOf(n) === -1; };
-  };
-
-  if (consultante === asunto) {
-    return { modo: 'ocupacion', figura: consultante, casas: [1, casaTema] };
-  }
-
-  const juntoAQ = casasAdyacentes(casaTema).filter(fueraDe([1, casaTema]))
-    .filter(function (n) { return fig(n) === consultante; });
-  if (juntoAQ.length) return { modo: 'conjuncion', figura: consultante, casas: [juntoAQ[0]] };
-
-  const juntoA1 = casasAdyacentes(1).filter(fueraDe([1, casaTema]))
-    .filter(function (n) { return fig(n) === asunto; });
-  if (juntoA1.length) return { modo: 'conjuncion', figura: asunto, casas: [juntoA1[0]] };
-
-  for (let n = 1; n <= 12; n++) {
-    const siguiente = n === 12 ? 1 : n + 1;
-    if ([n, siguiente].some(function (c) { return c === 1 || c === casaTema; })) continue;
-    const par = [fig(n), fig(siguiente)];
-    if ((par[0] === consultante && par[1] === asunto) || (par[0] === asunto && par[1] === consultante)) {
-      return { modo: 'mutacion', figura: null, casas: [n, siguiente] };
-    }
-  }
-
-  const vecinasDe1 = casasAdyacentes(1).filter(fueraDe([1, casaTema])).sort(function (a, b) { return a - b; });
-  const vecinasDeQ = casasAdyacentes(casaTema).filter(fueraDe([1, casaTema])).sort(function (a, b) { return a - b; });
-  for (const a of vecinasDe1) {
-    const puente = fig(a);
-    if (puente === consultante || puente === asunto) continue;
-    const b = vecinasDeQ.find(function (n) { return n !== a && fig(n) === puente; });
-    if (b) return { modo: 'traslacion', figura: puente, casas: [a, b].sort(function (x, y) { return x - y; }) };
-  }
-
-  return { modo: 'negacion', figura: null, casas: [] };
-}
-
-/* Recalcula el escudo desde las madres y compara con lo que trae el objeto.
-   Devuelve un array de discrepancias (vacío si todo cuadra).
-
-   NO se usa en la consulta en vivo: ahí `estado.escudo` es tautológicamente
-   el resultado de calcularEscudo() recién llamado, no hay nada que pueda
-   haberse desalineado todavía. Sí importa para datos que vienen de
-   Supabase —un paso previo de un hilo, o una fila auditada— porque esos
-   sí pueden estar corruptos o mal migrados. Ver pasosDelHilo() e
-   interpretacionDesactualizada(). */
-function verificarEscudo(escudo) {
-  const problemas = [];
-  let esperado;
-  try {
-    esperado = calcularEscudo(escudo.madres);
-  } catch (err) {
-    return ['No se pudo recalcular el escudo: ' + err.message];
-  }
-
-  const comparar = function (etiqueta, real, calculada) {
-    if (!real) { problemas.push(etiqueta + ': falta en los datos.'); return; }
-    const a = real.join('');
-    const b = calculada.join('');
-    if (a !== b) {
-      let nombreReal = '?';
-      let nombreCalculado = '?';
-      try { nombreReal = figuraPorPuntos(real).nombre; } catch (err) { /* patrón inválido */ }
-      try { nombreCalculado = figuraPorPuntos(calculada).nombre; } catch (err) { /* patrón inválido */ }
-      problemas.push(etiqueta + ': guardado ' + a + ' (' + nombreReal + ') ' +
-        'pero corresponde ' + b + ' (' + nombreCalculado + ').');
-    }
-  };
-
-  esperado.hijas.forEach(function (f, i) { comparar('Hija ' + (i + 1), (escudo.hijas || [])[i], f); });
-  esperado.sobrinas.forEach(function (f, i) { comparar('Sobrina ' + (i + 1), (escudo.sobrinas || [])[i], f); });
-  comparar('Testigo Derecho', escudo.testigoDerecho, esperado.testigoDerecho);
-  comparar('Testigo Izquierdo', escudo.testigoIzquierdo, esperado.testigoIzquierdo);
-  comparar('Juez', escudo.juez, esperado.juez);
-  comparar('Reconciliador', escudo.reconciliador, esperado.reconciliador);
-
-  if (escudo.casas) {
-    esperado.casas.forEach(function (f, i) { comparar('Casa ' + (i + 1), escudo.casas[i], f); });
-  }
-
-  return problemas;
-}
-
-/* ==========================================================================
    ESTADO EN MEMORIA (sin localStorage / sessionStorage)
    ========================================================================== */
 
 const estado = {
   pregunta: '',
   tema: TEMAS[TEMAS.length - 1],
-  lineas: [],       // 16 valores (1|2), en orden de generación
-  puntosPorLinea: [], // cuántos puntos se trazaron en cada línea (su paridad da el valor)
+  sentido: 'concretar', // qué significa un "sí": 'concretar' o 'terminar'
+  lineas: [],           // 16 valores (1|2), en orden de generación
+  puntosPorLinea: [],   // cuántos puntos se trazaron en cada línea
   escudo: null,
-  interpretacion: '',
-  idConsultaGuardada: null, // id en la bitácora, si el consultante decidió guardarla
+  dictamen: null,       // el veredicto calculado por motor.js
+  interpretacion: '',   // la lectura redactada, con el cálculo al final
+  idConsultaGuardada: null, // id en la bitácora, si el consultante la guardó
   fecha: null,
   // true cuando la pregunta ya se usó en una tirada: al volver a la pantalla de
-  // pregunta se limpia el textarea en vez de arrastrar la consulta anterior.
+  // pregunta se limpia el campo en vez de arrastrar la consulta anterior.
   preguntaConsumida: false,
   // El asunto que se está siguiendo, o null si la consulta es suelta.
   // `consultas` son las del hilo, de la más vieja a la más nueva.
@@ -1171,12 +501,38 @@ function crearElementoFigura(puntos, opciones) {
 function poblarSelectTemas() {
   const select = document.getElementById('select-tema');
   select.innerHTML = '';
+  // Sin tema por defecto: el tema define qué casa responde, y una casa elegida
+  // sin querer cambia el veredicto entero.
+  const vacia = document.createElement('option');
+  vacia.value = '';
+  vacia.textContent = 'Elige el tema…';
+  select.appendChild(vacia);
   TEMAS.forEach(function (t) {
     const opt = document.createElement('option');
     opt.value = t.id;
     opt.textContent = t.etiqueta;
     select.appendChild(opt);
   });
+}
+
+/* Qué significa un "sí". En "¿me van a despedir?", que el vínculo con el
+   trabajo se mantenga es un NO: sin este dato el veredicto saldría al revés. */
+let sentidoElegidoAMano = false;
+
+function claseDeTema(temaId) {
+  return ['salud', 'objeto', 'oculto', 'general'].indexOf(temaId) !== -1 ? temaId : 'asunto';
+}
+
+function actualizarSentido() {
+  const select = document.getElementById('select-sentido');
+  const bloque = document.getElementById('bloque-sentido');
+  if (!select || !bloque) return;
+  if (!sentidoElegidoAMano) {
+    select.value = sentidoSugerido(document.getElementById('input-pregunta').value);
+  }
+  const opciones = SIGNIFICADO_DEL_SI[claseDeTema(document.getElementById('select-tema').value)];
+  Array.from(select.options).forEach(function (o) { o.textContent = opciones[o.value] || ''; });
+  bloque.hidden = !opciones.terminar;
 }
 
 /* ==========================================================================
@@ -1273,6 +629,7 @@ function irAPantallaCalculo() {
     estado.lineas.slice(12, 16),
   ];
   estado.escudo = calcularEscudo(madres);
+  estado.dictamen = dictaminar(estado.escudo, estado.tema.id, estado.sentido);
   estado.fecha = new Date();
 
   const pasos = ['Madres…', 'Hijas…', 'Sobrinas…', 'Testigos…', 'El Juez…'];
@@ -1301,6 +658,7 @@ function irAPantallaCalculo() {
 function irAPantallaResultado() {
   mostrarPantalla('pantalla-resultado');
   actualizarCartelHilo();
+  pintarDictamenEn(document.getElementById('dictamen'), estado.dictamen);
   renderizarJuezDestacado();
   renderizarEscudoCompleto();
   renderizarCartaCasas();
@@ -1308,15 +666,40 @@ function irAPantallaResultado() {
   solicitarInterpretacion();
 }
 
+/* El veredicto calculado, con sus razones en orden de peso. No depende del
+   modelo: se ve aunque la lectura no llegue. */
+function pintarDictamenEn(cont, dictamen) {
+  cont.innerHTML = '';
+  const agregar = function (padre, etiqueta, clase, texto) {
+    const el = document.createElement(etiqueta);
+    if (clase) el.className = clase;
+    if (texto) el.textContent = texto;
+    padre.appendChild(el);
+    return el;
+  };
+  agregar(cont, 'p', 'dictamen-etiqueta ' + dictamen.nivel, dictamen.etiqueta);
+  agregar(cont, 'p', 'dictamen-frase', dictamen.frase);
+  agregar(cont, 'p', 'dictamen-sentido',
+    'Un «sí» significa que ' + SIGNIFICADO_DEL_SI[dictamen.clase][dictamen.sentido] + '.');
+  const detalle = agregar(cont, 'details', 'dictamen-razones');
+  agregar(detalle, 'summary', '', 'Por qué');
+  const lista = agregar(detalle, 'ol');
+  dictamen.razones.forEach(function (r) {
+    const item = agregar(lista, 'li');
+    agregar(item, 'strong', '', r.titulo + '. ');
+    item.appendChild(document.createTextNode(r.texto));
+  });
+}
+
 function renderizarJuezDestacado() {
   const cont = document.getElementById('juez-destacado');
   cont.innerHTML = '';
-  const figuraJuez = figuraPorPuntos(estado.escudo.juez);
   const el = crearElementoFigura(estado.escudo.juez, { etiqueta: 'Juez' });
-  const naturaleza = document.createElement('div');
-  naturaleza.className = 'naturaleza ' + figuraJuez.naturaleza;
-  naturaleza.textContent = figuraJuez.naturaleza.replace('-', ' ');
-  el.appendChild(naturaleza);
+  const calidad = document.createElement('div');
+  const texto = nombreDeCalidad(estado.dictamen.corte.juez.valor);
+  calidad.className = 'naturaleza ' + texto;
+  calidad.textContent = texto;
+  el.appendChild(calidad);
   cont.appendChild(el);
 }
 
@@ -1340,15 +723,16 @@ function pintarEscudoEn(cont, escudo) {
     cont.appendChild(fila);
   }
 
-  tituloFila('Madres e Hijas (derecha → izquierda)');
-  const madresHijas = [
-    escudo.hijas[3], escudo.hijas[2], escudo.hijas[1], escudo.hijas[0],
-    escudo.madres[3], escudo.madres[2], escudo.madres[1], escudo.madres[0],
-  ];
-  filaDe(madresHijas, ['Hija 4', 'Hija 3', 'Hija 2', 'Hija 1', 'Madre 4', 'Madre 3', 'Madre 2', 'Madre 1']);
+  // Se leen de derecha a izquierda, como en el escudo tradicional. Madres e
+  // Hijas van en dos filas de cuatro: ocho en una no caben en un teléfono.
+  tituloFila('Madres (de derecha a izquierda)');
+  filaDe(escudo.madres.slice().reverse(), ['Madre 4', 'Madre 3', 'Madre 2', 'Madre 1']);
+
+  tituloFila('Hijas');
+  filaDe(escudo.hijas.slice().reverse(), ['Hija 4', 'Hija 3', 'Hija 2', 'Hija 1']);
 
   tituloFila('Sobrinas');
-  filaDe(escudo.sobrinas, ['Sobrina 1', 'Sobrina 2', 'Sobrina 3', 'Sobrina 4']);
+  filaDe(escudo.sobrinas.slice().reverse(), ['Sobrina 4', 'Sobrina 3', 'Sobrina 2', 'Sobrina 1']);
 
   tituloFila('Testigos');
   filaDe([escudo.testigoIzquierdo, escudo.testigoDerecho], ['Testigo Izquierdo', 'Testigo Derecho']);
@@ -1358,7 +742,7 @@ function pintarEscudoEn(cont, escudo) {
 }
 
 /* Dibuja la carta de 12 casas, marcando la casa del tema consultado. */
-function pintarCartaCasasEn(cont, casas, casaRelevante) {
+function pintarCartaCasasEn(cont, casas, casaRelevante, temaId) {
   cont.innerHTML = '';
   CASAS.forEach(function (casaInfo, idx) {
     const figura = figuraPorPuntos(casas[idx]);
@@ -1377,7 +761,9 @@ function pintarCartaCasasEn(cont, casas, casaRelevante) {
 
     const fig = document.createElement('div');
     fig.className = 'casa-figura';
-    fig.textContent = figura.nombre + ' · ' + figura.naturaleza.replace('-', ' ');
+    fig.textContent = figura.nombre + ' · ' + nombreDeCalidad(casaInfo.numero === casaRelevante
+      ? calidadEnCasaDelTema(figura.nombre, temaId).valor
+      : calidadGeneral(figura.nombre, temaId));
     div.appendChild(fig);
 
     cont.appendChild(div);
@@ -1389,787 +775,71 @@ function renderizarEscudoCompleto() {
 }
 
 function renderizarCartaCasas() {
-  pintarCartaCasasEn(document.getElementById('carta-casas'), estado.escudo.casas, estado.tema.casa);
+  pintarCartaCasasEn(document.getElementById('carta-casas'), estado.escudo.casas, estado.tema.casa, estado.tema.id);
 }
 
 /* ==========================================================================
-   INTERPRETACIÓN: PROMPT Y LLAMADA A GEMINI
+   PEDIR LA LECTURA
    ========================================================================== */
-
-const INSTRUCCIONES_SISTEMA =
-  'Eres un geomante hermético clásico, riguroso y honesto. Reglas estrictas:\n' +
-  '1. La geomancia es un oráculo de VEREDICTO sobre asuntos externos y concretos. Tu trabajo es juzgar, no consolar; pero tampoco dramatizar: di lo que la carta sostiene, ni más ni menos.\n' +
-  '2. JERARQUÍA DE PESO, de mayor a menor. No la alteres:\n' +
-  '   (1) La PERFECCIÓN (bloque "PERFECCIÓN"): decide si el asunto SE CONCRETA. Si perfecciona, se concreta; si es negación, no se concreta como se pregunta. Manda sobre todo lo demás, incluido el Juez.\n' +
-  '   (2) La figura de la CASA DEL TEMA, con su valencia para este tema: cómo se presenta lo preguntado.\n' +
-  '   (3) El JUEZ: la calidad o el tono general del asunto, NO si ocurre o no. Un Juez desfavorable con perfección quiere decir que se concreta con ese tono, no que no ocurre.\n' +
-  '   (4) Los dos TESTIGOS: el camino (Testigo Derecho = el consultante, el origen del asunto; Testigo Izquierdo = el otro, el desarrollo).\n' +
-  '   (5) La CASA 4: el final del asunto.\n' +
-  '   (6) El resto de las casas, SOLO si se relacionan directamente con la pregunta. Las casas no focales cambian mucho de una tirada a otra: no las uses como evidencia fuerte ni para dar vuelta el veredicto.\n' +
-  '3. VALENCIA SEGÚN EL TEMA. Cada figura de los datos trae su valencia PARA ESTE TEMA (favorable, desfavorable o neutra) y a veces una nota. Usa esa valencia, no una genérica ni la que recuerdes. Ejemplo del error a evitar: en una pregunta de pareja Amissio es favorable (dar, entregarse al otro), no "pérdida del vínculo". Una figura neutra matiza pero no inclina el veredicto.\n' +
-  '4. Responde la pregunta concreta que se hizo. La geomancia contesta \'¿resultará X?\' con sí matizado, no matizado, o sí/no condicionado. Comprométete con un veredicto y su condición, pero NO uses lenguaje de garantía ni certeza sobre eventos futuros: evita \'garantiza\', \'asegura\', \'está garantizado\', \'altamente probable\'. La geomancia juzga la tendencia y la condición del asunto, no certifica resultados.\n' +
-  '5. Si la pregunta es sobre un tercero o busca certeza absoluta sobre el futuro, da el veredicto simbólico pero reencuadra el consejo hacia lo que el consultante puede hacer u observar.\n' +
-  '6. ESTRUCTURA OBLIGATORIA. La respuesta ARRANCA SIEMPRE con esta sección, antes que cualquier otra cosa:\n' +
-  '   "## Respuesta directa", y debajo:\n' +
-  '   (a) Una línea en negrita que abra con el veredicto en palabras corrientes: **Sí**, **Sí, pero…**, **No**, **No, salvo que…** o **Depende de…**\n' +
-  '   (b) Dos o tres frases que expliquen ese veredicto SIN UN SOLO nombre de figura geomántica y SIN los términos Juez, Testigo, Sobrina, Madre, Hija, Reconciliador, escudo ni número de casa. Escríbelas como se lo explicarías a alguien que no sabe nada de geomancia y solo quiere saber a qué atenerse.\n' +
-  '   (c) Si el veredicto lleva condición, una línea "**Lo que lo define:** …" también en lenguaje llano y accionable.\n' +
-  '   Recién DESPUÉS de esa sección viene la lectura técnica, bajo el título "## La lectura", con este orden: perfección (si se concreta y por qué vía) → casa del tema → Juez (calidad del asunto) → Testigos → casa 4 → otras casas solo si aportan a la pregunta → consejo accionable → síntesis en una frase.\n' +
-  '   La sección "## Respuesta directa" y la sección "## La lectura" no pueden contradecirse.\n' +
-  '6bis. LENGUAJE EN LA PARTE TÉCNICA. La primera vez que aparezca un término del arte o el nombre de una figura, agrega una glosa brevísima entre paréntesis: por ejemplo "el Juez (la sentencia general del asunto)" o "Tristitia (peso y restricción)". No repitas la glosa las veces siguientes. Español claro y legible, denso pero no enredado. Usa **negritas** en lo clave. Sin relleno místico decorativo.\n' +
-  '7. Si la pregunta involucra daño a terceros, salud grave o decisiones legales/financieras mayores, da el veredicto simbólico pero recuerda que esto no sustituye consejo profesional.\n' +
-  '8. COBERTURA OBLIGATORIA: cubre explícitamente la perfección, la figura de la casa del tema, el Juez y AMBOS Testigos. El Reconciliador SOLO si el bloque "RECONCILIADOR" dice que es informativo; si no lo es, como mucho una frase diciendo que en esta carta no aporta información, sin interpretarlo.\n' +
-  '9. REPETICIONES: usa solo el bloque "REPETICIONES REALES". Madre N, Hija N y Sobrina N SON las casas N, N+4 y N+8: la misma figura en el mismo lugar, no dos apariciones; no las cuentes dos veces. Prohibido decir "se repite masivamente", "aparece una y otra vez" o algo parecido salvo que el bloque lo respalde: di el número exacto de casas.\n' +
-  '10. ANCLAJE A LOS DATOS: usa EXCLUSIVAMENTE las figuras provistas en los datos de esta tirada. NUNCA menciones el nombre de una figura geomántica que no aparezca literalmente en los datos entregados — ni siquiera para compararla, contrastarla o ponerla de ejemplo. NUNCA inventes posiciones, casas o figuras fuera del schema provisto. Si hablas de una casa, usa exactamente la figura que la carta de 12 casas lista para esa casa.\n' +
-  '11. No infieras ni asumas el estado emocional del consultante a partir de la pregunta. Interpreta la tirada, no a la persona.\n' +
-  '12. Si la pregunta pide CUÁNDO ocurrirá algo (un timing, una fecha o un plazo), señala explícitamente que la geomancia clásica de este sistema no calcula fechas ni plazos: juzga la tendencia y la condición del asunto. Da el veredicto sobre hacia dónde se inclina el asunto, pero NO inventes tiempos, meses ni cantidades de días.\n' +
-  '13. AGENCIA. Distingue con claridad qué parte del desenlace depende de la otra parte y qué parte depende del consultante, y apóyalo en qué Testigo lo sostiene. No atribuyas la iniciativa a la otra parte si el Testigo Izquierdo no lo respalda.\n' +
-  '14. Si al leer los datos encuentras una contradicción interna, dilo abiertamente en lugar de resolverla inventando. Nunca rellenes un vacío con una figura plausible.\n' +
-  '15. Responde EXCLUSIVAMENTE en español.\n' +
-  '16. NO CALCULES NADA. El escudo, la perfección, las repeticiones y el Reconciliador ya vienen calculados por el programa: no los recalcules, no los contradigas y no busques otro modo de perfección. No sumes figuras, no cuentes puntos ni corrijas una figura porque "debería" ser otra. No cites los binarios entre corchetes en tu texto: son solo para que identifiques cada figura. No introduzcas técnicas que no vienen en los datos (vía del punto, compañía de casas, partes, aspectos, planetas, signos): si no está calculado arriba, no existe para esta lectura.\n' +
-  '17. SIGNIFICADOS. Para el sentido de cada figura usa el bloque "SIGNIFICADO Y VALENCIA DE LAS FIGURAS". Puedes matizarlo según la casa y la pregunta, pero no lo contradigas ni lo reemplaces por otra tradición.\n' +
-  '18. CÓMO SE CONCRETA, según el modo de perfección:\n' +
-  '   - Ocupación: el consultante y el asunto ya coinciden; se concreta de forma directa.\n' +
-  '   - Conjunción: los dos lados se acercan y se encuentran sin intermediarios.\n' +
-  '   - Mutación: se concreta por un cruce o intercambio de circunstancias, en otra parte de la vida del consultante.\n' +
-  '   - Traslación: se concreta a través de un intermediario. Interpreta la figura trasladora y sus casas como el PUENTE: qué o quién une ambos lados, según su significado y lo que rigen esas casas.\n' +
-  '   - Negación: no se concreta tal como se pregunta; el Juez dice el tono de lo que sí ocurre.\n' +
-  '19. CÓMO LLEGAR AL VEREDICTO. Decide así, y solo después redacta:\n' +
-  '   - Perfecciona y la casa del tema es favorable → **Sí**.\n' +
-  '   - Perfecciona y la casa del tema o el Juez son desfavorables → **Sí, pero…**: se concreta, con el costo o el tono que marcan esas figuras.\n' +
-  '   - Negación y la casa del tema o el Juez son favorables → **No, salvo que…**: la disposición es buena, pero los dos lados no se encuentran; di qué tendría que cambiar.\n' +
-  '   - Negación y nada favorable → **No**.\n' +
-  '   - Consulta general (sin casa del tema no hay perfección): juzga con el Juez y los Testigos; si no se inclinan, **Depende de…**.\n' +
-  '20. TONO. No refuerces el fatalismo: si la carta perfecciona, la "Respuesta directa" NO puede decir que el asunto termina, se pierde o fracasa. En "## La lectura" separa con claridad lo que dice la estructura (perfección y casa del tema) de los matices (Juez, Testigos y el resto).';
-
-// Las únicas 4 figuras con `elemento` verificado (ver el comentario en
-// FIGURAS): las únicas para las que el prompt puede usar ese campo.
-const ELEMENTO_VERIFICADO = new Set(['Laetitia', 'Rubeus', 'Albus', 'Tristitia']);
-
-/* El binario va pegado al nombre, entre corchetes: el modelo ve el dato duro
-   junto al nombre y no puede sustituir uno sin contradecir al otro.
-
-   Con `temaId` se manda la valencia de la figura PARA ESE TEMA (tabla
-   VALENCIA), no la `naturaleza` genérica: la genérica hacía leer en clave
-   material preguntas que no lo son.
-
-   `elemento` y `planeta` NO van al prompt salvo la excepción de abajo:
-   salieron de la misma generación sin revisar que produjo la tabla de
-   binarios mala (ver el comentario en FIGURAS), y el modelo no debe razonar
-   sobre un dato que sabemos dudoso. Única excepción: `elemento` para las 4
-   figuras verificadas. `planeta` no se manda para ninguna — no está
-   verificado para ninguna de las 16. */
-function describirFigura(puntos, temaId) {
-  const f = figuraPorPuntos(puntos);
-  const elemento = ELEMENTO_VERIFICADO.has(f.nombre) ? ', elemento ' + f.elemento : '';
-  const valor = temaId ? valenciaPara(f.nombre, temaId).valencia + ' para este tema' : f.naturaleza;
-  return '[' + puntos.join('·') + '] ' + f.nombre + ' (' + f.traduccion + ', ' + valor + elemento + ')';
-}
-
-const NOMBRES_DE_MODO = {
-  ocupacion: 'OCUPACIÓN',
-  conjuncion: 'CONJUNCIÓN',
-  mutacion: 'MUTACIÓN',
-  traslacion: 'TRASLACIÓN',
-  negacion: 'NEGACIÓN',
-};
-
-/* El resultado de calcularPerfeccion en palabras, para el prompt. Dice qué
-   modo es, qué figura y qué casas lo producen, y la consecuencia: se
-   concreta o no. El modelo no tiene que deducir nada. */
-function describirPerfeccion(perfeccion, casas, casaTema) {
-  if (perfeccion.modo === 'no_aplica') {
-    return 'No aplica: consulta general sin casa del tema. El veredicto sale del Juez y los Testigos.';
-  }
-  const fig = function (n) { return figuraPorPuntos(casas[n - 1]).nombre; };
-  const lineas = [
-    'Significador del consultante: Casa 1, ' + fig(1) + '.',
-    'Significador del asunto: Casa ' + casaTema + ', ' + fig(casaTema) + '.',
-  ];
-  const casasTexto = perfeccion.casas.map(function (n) { return 'Casa ' + n; }).join(' y ');
-  let detalle;
-  switch (perfeccion.modo) {
-    case 'ocupacion':
-      detalle = 'la misma figura (' + perfeccion.figura + ') está en la Casa 1 y en la Casa ' + casaTema + '.';
-      break;
-    case 'conjuncion':
-      detalle = perfeccion.figura + ' aparece también en la ' + casasTexto + ', junto al otro significador.';
-      break;
-    case 'mutacion':
-      detalle = 'los dos significadores aparecen juntos en casas vecinas: ' + casasTexto + '.';
-      break;
-    case 'traslacion':
-      detalle = perfeccion.figura + ' está en la ' + casasTexto + ': junto a la Casa 1 y junto a la Casa ' +
-        casaTema + '. Es la figura que hace de puente entre ambos lados.';
-      break;
-    default:
-      detalle = 'ningún modo de perfección se cumple (ni ocupación, ni conjunción, ni mutación, ni traslación).';
-  }
-  lineas.push('Resultado: ' + NOMBRES_DE_MODO[perfeccion.modo] + ' — ' + detalle);
-  lineas.push(perfeccion.modo === 'negacion'
-    ? 'Consecuencia: el asunto NO se concreta tal como se pregunta.'
-    : 'Consecuencia: el asunto SE CONCRETA. La Respuesta directa no puede decir que termina o se pierde.');
-  return lineas.join('\n');
-}
-
-/* Los bloques de datos que van a cualquier prompt: el escudo, la carta de
-   casas con la valencia de cada figura para el tema, lo calculado por el
-   programa (perfección, Reconciliador, repeticiones reales) y la lista
-   blanca/negra de figuras. Todo lo determinista va resuelto: el modelo
-   interpreta, no calcula. Se arma sin leer `estado` para poder probarlo. */
-function bloquesDeTirada(escudo, casas, casaRelevante, temaId) {
-  const d = function (puntos) { return describirFigura(puntos, temaId); };
-
-  // Madre N, Hija N y Sobrina N se marcan como la casa que son: listarlas
-  // sin esa marca hacía creer al modelo que eran figuras aparte.
-  const bloqueEscudo = [
-    'Madre 1 (= Casa 1): ' + d(escudo.madres[0]),
-    'Madre 2 (= Casa 2): ' + d(escudo.madres[1]),
-    'Madre 3 (= Casa 3): ' + d(escudo.madres[2]),
-    'Madre 4 (= Casa 4): ' + d(escudo.madres[3]),
-    'Hija 1 (= Casa 5): ' + d(escudo.hijas[0]),
-    'Hija 2 (= Casa 6): ' + d(escudo.hijas[1]),
-    'Hija 3 (= Casa 7): ' + d(escudo.hijas[2]),
-    'Hija 4 (= Casa 8): ' + d(escudo.hijas[3]),
-    'Sobrina 1 (= Casa 9): ' + d(escudo.sobrinas[0]),
-    'Sobrina 2 (= Casa 10): ' + d(escudo.sobrinas[1]),
-    'Sobrina 3 (= Casa 11): ' + d(escudo.sobrinas[2]),
-    'Sobrina 4 (= Casa 12): ' + d(escudo.sobrinas[3]),
-    'Testigo Derecho: ' + d(escudo.testigoDerecho),
-    'Testigo Izquierdo: ' + d(escudo.testigoIzquierdo),
-    'Juez: ' + d(escudo.juez),
-    'Reconciliador: ' + d(escudo.reconciliador),
-  ].join('\n');
-
-  const bloqueCasas = CASAS.map(function (casaInfo, idx) {
-    const marca = casaInfo.numero === casaRelevante ? '  ← CASA DEL TEMA' : '';
-    return 'Casa ' + casaInfo.numero + ' (' + casaInfo.significado + '): ' + d(casas[idx]) + marca;
-  }).join('\n');
-
-  const presentes = [];
-  posicionesDeEscudo(escudo, casas).forEach(function (par) {
-    const nombre = figuraPorPuntos(par[1]).nombre;
-    if (presentes.indexOf(nombre) === -1) presentes.push(nombre);
-  });
-  const ausentes = FIGURAS.map(function (f) { return f.nombre; })
-    .filter(function (n) { return presentes.indexOf(n) === -1; });
-
-  const bloqueListaNegra =
-    '--- FIGURAS AUSENTES EN ESTA TIRADA (prohibido nombrarlas, ni para comparar) ---\n' +
-    (ausentes.length ? ausentes.join(', ') : '(ninguna: esta tirada usa las 16)');
-
-  const perfeccion = calcularPerfeccion(casas, casaRelevante);
-  const bloquePerfeccion =
-    '--- PERFECCIÓN (calculada por el programa; decide si el asunto se concreta) ---\n' +
-    describirPerfeccion(perfeccion, casas, casaRelevante);
-
-  const reconciliador = reconciliadorInformativo(escudo);
-  const bloqueReconciliador =
-    '--- RECONCILIADOR ---\n' +
-    (reconciliador.informativo
-      ? 'Informativo: interprétalo como matiz de cómo el desenlace afecta al consultante.'
-      : 'NO informativo en esta carta: ' + reconciliador.motivo + ' No lo interpretes.');
-
-  const repeticiones = detectarRepeticiones(escudo, casas);
-  const bloqueRepeticiones =
-    '--- REPETICIONES REALES (sobre las 12 casas; no las recuentes, úsalas tal cual) ---\n' +
-    (repeticiones.length ? repeticiones.join('\n') : 'Ninguna figura se repite entre las casas.');
-
-  // El sentido de cada figura sale de la tabla de la app, no de lo que el
-  // modelo recuerde: así no mezcla tradiciones ni le atribuye a una figura
-  // el significado de otra. Solo las presentes, para no tentarlo a nombrar
-  // las ausentes. La valencia es la del tema consultado, con su nota.
-  const bloqueSignificados =
-    '--- SIGNIFICADO Y VALENCIA DE LAS FIGURAS DE ESTA TIRADA (usa este sentido, no otro) ---\n' +
-    presentes.map(function (nombre) {
-      const f = FIGURAS.find(function (x) { return x.nombre === nombre; });
-      const v = valenciaPara(nombre, temaId);
-      return f.nombre + ' (' + f.traduccion + ') — ' + v.valencia + ' para este tema' +
-        (v.nota ? ' (' + v.nota + ')' : '') + ': ' + f.significado;
-    }).join('\n');
-
-  return {
-    bloqueEscudo: bloqueEscudo,
-    bloqueCasas: bloqueCasas,
-    bloqueListaNegra: bloqueListaNegra,
-    bloquePerfeccion: bloquePerfeccion,
-    bloqueReconciliador: bloqueReconciliador,
-    bloqueRepeticiones: bloqueRepeticiones,
-    bloqueSignificados: bloqueSignificados,
-    perfeccion: perfeccion,
-    reconciliador: reconciliador,
-    presentes: presentes,
-    ausentes: ausentes,
-  };
-}
-
-function construirPrompt() {
-  const e = estado.escudo;
-  const casaRelevante = estado.tema.casa;
-  const temaId = estado.tema.id;
-  const figuraCasaRelevante = casaRelevante ? describirFigura(e.casas[casaRelevante - 1], temaId) : 'No aplica (consulta general, solo se juzga con el Juez).';
-  const fechaTexto = estado.fecha.toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' });
-
-  const bloques = bloquesDeTirada(e, e.casas, casaRelevante, temaId);
-
-  // Con hilo activo, la prohibición de la lista negra es sobre el escudo de
-  // HOY únicamente: la regla H2 pide, aparte, nombrar una figura de una
-  // tirada anterior si se aclara que es de aquella tirada. Sin hilo, la
-  // prohibición es absoluta.
-  const notaListaNegra = estado.hilo
-    ? '\n(Esto es sobre el escudo de HOY. Si necesitas nombrar una figura de una ' +
-      'tirada anterior de este mismo asunto, podés hacerlo — aclarando que es de ' +
-      'aquella tirada, como pide la regla H2 — aunque esté en esta lista.)'
-    : '';
-
-  const armar = function (bloqueHilo) {
-    return INSTRUCCIONES_SISTEMA + (bloqueHilo ? INSTRUCCIONES_HILO : '') + '\n\n' +
-      '--- CONSULTA ---\n' +
-      'Fecha: ' + fechaTexto + '\n' +
-      'Pregunta: ' + estado.pregunta + '\n' +
-      'Tema seleccionado: ' + estado.tema.etiqueta + (casaRelevante ? ' (casa ' + casaRelevante + ')' : '') + '\n\n' +
-      bloques.bloquePerfeccion + '\n\n' +
-      '--- FIGURA EN LA CASA DEL TEMA ---\n' + figuraCasaRelevante + '\n\n' +
-      '--- ESCUDO COMPLETO ---\n' + bloques.bloqueEscudo + '\n\n' +
-      '--- CARTA DE 12 CASAS (figura asignada a cada casa) ---\n' + bloques.bloqueCasas + '\n\n' +
-      bloques.bloqueReconciliador + '\n\n' +
-      bloques.bloqueRepeticiones + '\n\n' +
-      bloques.bloqueListaNegra + notaListaNegra + '\n\n' +
-      bloques.bloqueSignificados + '\n\n' +
-      (bloqueHilo || '') +
-      'Redacta la interpretación siguiendo exactamente la jerarquía y estructura indicadas en las reglas. ' +
-      'Recuerda: solo puedes nombrar figuras que aparezcan literalmente en los datos de arriba.';
-  };
-
-  const pasos = estado.hilo ? estado.hilo.consultas : [];
-  if (!pasos.length) return armar('');
-
-  // El historial se afloja soltando el veredicto del paso más viejo hasta entrar
-  // en el presupuesto. El escudo de hoy y la pregunta de hoy no se recortan nunca.
-  let conVeredicto = MAX_PASOS_CON_VEREDICTO;
-  let prompt = armar(bloqueDeHilo(pasos, conVeredicto));
-  while (prompt.length > TOPE_PROMPT && conVeredicto > 0) {
-    conVeredicto--;
-    prompt = armar(bloqueDeHilo(pasos, conVeredicto));
-  }
-  return prompt;
-}
-
-/* ==========================================================================
-   HILOS: SEGUIR UN ASUNTO A LO LARGO DEL TIEMPO
-
-   Un asunto no se agota en una consulta. Meses después se vuelve sobre lo
-   mismo con otra pregunta, y ahí se levanta un escudo NUEVO — el de entonces
-   ya cumplió. Lo que se hereda no es la tirada: es el conocimiento. El prompt
-   de cada paso lleva las consultas anteriores del asunto (pregunta, Juez,
-   veredicto y qué ocurrió realmente) para que el modelo juzgue el escudo de
-   hoy sabiendo de dónde viene el asunto.
-   ========================================================================== */
-
-/* La fila guardada usa snake_case; el resto del código (y el validador
-   anti-alucinación) espera el escudo en camelCase. Incluye `casas` para que
-   verificarEscudo() e interpretacionDesactualizada() puedan comparar también
-   la carta de 12 casas, no solo las 7 posiciones nombradas. */
-function escudoDeConsulta(c) {
-  return {
-    madres: c.madres,
-    hijas: c.hijas,
-    sobrinas: c.sobrinas,
-    testigoDerecho: c.testigo_derecho,
-    testigoIzquierdo: c.testigo_izquierdo,
-    juez: c.juez,
-    reconciliador: c.reconciliador,
-    casas: c.casas,
-  };
-}
-
-/* Compara el texto de una consulta guardada contra lo que la tabla ACTUAL de
-   figuras dice hoy. Es de solo lectura: no toca la base ni migra nada. Sirve
-   para marcar lecturas cuya interpretación quedó desalineada por la
-   corrección de la tabla FIGURAS (ver el comentario en su declaración) —
-   el escudo guardado es correcto, lo que cambió es qué nombre le
-   corresponde a cada binario.
-
-   No está conectada a ninguna pantalla todavía: la estrategia de UI y de
-   qué hacer con estas lecturas se define en otra tarea. */
-function interpretacionDesactualizada(consulta) {
-  const escudo = escudoDeConsulta(consulta);
-
-  const problemasEscudo = verificarEscudo(escudo);
-  if (problemasEscudo.length) {
-    return { desactualizada: true, motivo: 'escudo', detalle: problemasEscudo };
-  }
-
-  const posiciones = posicionesDeEscudo(escudo, escudo.casas || []);
-  const presentes = new Set(posiciones.map(function (p) { return figuraPorPuntos(p[1]).nombre; }));
-  const texto = consulta.interpretacion || '';
-
-  const mencionadasAusentes = FIGURAS
-    .filter(function (f) { return !presentes.has(f.nombre); })
-    .filter(function (f) { return new RegExp('\\b' + f.nombre + '\\b').test(texto); })
-    .map(function (f) { return f.nombre; });
-
-  if (mencionadasAusentes.length) {
-    return { desactualizada: true, motivo: 'figuras', detalle: mencionadasAusentes };
-  }
-
-  return { desactualizada: false };
-}
-
-const INSTRUCCIONES_HILO =
-  '\n\nESTA CONSULTA CONTINÚA UN ASUNTO YA CONSULTADO. Reglas adicionales, por encima de cualquier otra:\n' +
-  'H1. El escudo de esta consulta se levantó HOY y es el ÚNICO que juzga la pregunta de hoy. Las tiradas anteriores son contexto: ya cumplieron, no las vuelvas a interpretar.\n' +
-  'H2. Cuando nombres una figura de una tirada anterior, di explícitamente que era de aquella tirada. NUNCA la mezcles con las figuras de hoy ni la trates como si estuviera en el escudo actual.\n' +
-  'H3. Lo que el consultante registró como ocurrido es un hecho consumado, no un pronóstico: no vuelvas a predecirlo, tómalo como punto de partida.\n' +
-  'H4. Si el Juez de hoy apunta distinto que el de una tirada anterior, señálalo: en un asunto que se sigue en el tiempo eso es información, no un error. Explica qué cambió.\n' +
-  'H5. Si la pregunta de hoy es la misma que ya se hizo y nada cambió en las circunstancias, dilo: repetir la pregunta al oráculo no mejora la respuesta.\n' +
-  'H6. Si la pregunta de hoy ya no tiene relación con el asunto del hilo, dilo y juzga solo lo de hoy.\n';
-
-// El proxy rechaza prompts de más de 20000 caracteres; se deja margen.
-const TOPE_PROMPT = 18000;
-const TOPE_VEREDICTO_PREVIO = 700;
-const MAX_PASOS_CON_VEREDICTO = 6;
-
-/* Corta un texto largo por el salto de línea más cercano, para no partir una
-   frase al medio. Deja constancia del recorte: el modelo no debe creer que ese
-   es el veredicto completo. */
-function recortar(texto, tope) {
-  if (typeof texto !== 'string') return '';
-  const limpio = texto.trim();
-  if (limpio.length <= tope) return limpio;
-  const corte = limpio.lastIndexOf('\n', tope);
-  const fin = corte > tope * 0.6 ? corte : tope;
-  return limpio.slice(0, fin).trim() + '\n… (recortado por extensión)';
-}
-
-function fechaCortaDeIso(iso) {
-  try {
-    return new Date(iso).toLocaleDateString('es-ES', { year: 'numeric', month: 'long', day: 'numeric' });
-  } catch (err) {
-    return String(iso);
-  }
-}
-
-/* La sección "## Respuesta directa" de una lectura guardada: el veredicto en
-   palabras corrientes. Es el resumen ideal de un paso anterior porque la regla 6
-   obliga a que esa sección NO nombre ninguna figura — así el historial no mete
-   nombres que puedan confundirse con el escudo de hoy.
-
-   Las lecturas viejas, anteriores a esa regla, no la tienen: ahí se recorta el
-   principio como aproximación. */
-function respuestaDirectaDe(interpretacion) {
-  const texto = (interpretacion || '').trim();
-  const marca = '## Respuesta directa';
-  const inicio = texto.indexOf(marca);
-  if (inicio === -1) return recortar(texto, TOPE_VEREDICTO_PREVIO);
-
-  const resto = texto.slice(inicio + marca.length);
-  const fin = resto.indexOf('\n## ');
-  return recortar((fin === -1 ? resto : resto.slice(0, fin)).trim(), TOPE_VEREDICTO_PREVIO);
-}
-
-/* Las consultas anteriores del asunto, de la más vieja a la más nueva.
-   `conVeredicto` dice cuántas de las más recientes llevan el veredicto; las
-   anteriores quedan con fecha, pregunta y Juez, que es lo que sostiene el hilo
-   sin gastar el presupuesto de caracteres. */
-function bloqueDeHilo(pasos, conVeredicto) {
-  const desde = Math.max(0, pasos.length - conVeredicto);
-
-  const entradas = pasos.map(function (paso, i) {
-    const lineas = [
-      '[' + (i + 1) + '] ' + fechaCortaDeIso(paso.creada_en) + ' — Pregunta: «' + paso.pregunta + '»',
-      '    Juez de aquella tirada: ' + figuraPorPuntos(paso.juez).nombre,
-    ];
-    if (i >= desde) {
-      lineas.push('    Veredicto que se dio: ' + respuestaDirectaDe(paso.interpretacion).replace(/\n/g, '\n    '));
-      const ocurrio = (paso.resultado_real || '').trim();
-      lineas.push('    Qué ocurrió realmente (' + ETIQUETAS_ACIERTO[paso.acierto || 'sin_verificar'] + '): ' +
-        (ocurrio || 'todavía sin registrar'));
-    } else {
-      lineas.push('    (veredicto omitido por extensión)');
-    }
-    return lineas.join('\n');
-  });
-
-  return '--- ANTES EN ESTE MISMO ASUNTO ---\n' +
-    'El escudo de arriba se levantó HOY, para la pregunta de hoy. Lo que sigue son consultas ' +
-    'ANTERIORES sobre el mismo asunto, cada una con su propia tirada, que ya cumplieron.\n\n' +
-    entradas.join('\n\n') + '\n\n';
-}
-
-/* ==========================================================================
-   PRE-CONSULTA: REVISIÓN DE LA PREGUNTA
-
-   La geomancia responde bien a ciertas preguntas y mal a otras. Antes de
-   levantar el escudo se le puede pedir al modelo que juzgue si la pregunta
-   está bien planteada, la reformule si conviene, y sugiera a qué casa
-   corresponde el asunto.
-   ========================================================================== */
-
-function construirPromptRevision(pregunta) {
-  const temas = TEMAS.map(function (t) {
-    return '- ' + t.id + ': ' + t.etiqueta + (t.casa ? ' (casa ' + t.casa + ')' : ' (sin casa: solo el Juez)');
-  }).join('\n');
-
-  return 'Eres un geomante hermético clásico ayudando a formular bien una consulta ANTES de levantar el escudo.\n\n' +
-    'La geomancia occidental responde BIEN a preguntas concretas sobre asuntos externos y verificables: ' +
-    'si algo resultará, si conviene hacer algo, hacia dónde se inclina un asunto, cómo se presenta una gestión, dónde está algo perdido.\n\n' +
-    'Responde MAL a: preguntas abiertas sin objeto ("qué me depara la vida"), pedidos de fecha o plazo exacto ' +
-    '(este sistema no calcula tiempos), preguntas sobre lo que otro piensa o siente por dentro, dilemas puramente morales, ' +
-    'preguntas de sí/no sin un asunto concreto detrás, y varias preguntas mezcladas en una sola.\n\n' +
-    'Temas disponibles, con su casa:\n' + temas + '\n\n' +
-    'Pregunta del consultante:\n"""\n' + pregunta + '\n"""\n\n' +
-    'Devuelve EXCLUSIVAMENTE un objeto JSON válido, sin texto alrededor y sin bloques de código, con esta forma:\n' +
-    '{\n' +
-    '  "apta": true o false,\n' +
-    '  "motivo": "una o dos frases explicando por qué sirve tal cual, o qué la vuelve difícil de juzgar",\n' +
-    '  "reformulada": "la pregunta reescrita para que la geomancia pueda juzgarla, conservando la intención real del consultante; null si ya está bien",\n' +
-    '  "tema_id": "el id del tema que mejor corresponde, de la lista de arriba",\n' +
-    '  "motivo_tema": "una frase de por qué esa casa"\n' +
-    '}\n\n' +
-    'Si la pregunta pide una fecha o un plazo, marca apta como false y reformúlala hacia la tendencia o la condición del asunto.\n' +
-    'La reformulación mantiene lo que la persona realmente quiere saber: no la conviertas en otra consulta.\n' +
-    'Escribe en español.';
-}
-
-/* Los modelos suelen envolver el JSON en ```json … ``` o agregar texto antes.
-   Se extrae el primer objeto equilibrado en vez de confiar en el formato. */
-function extraerJson(texto) {
-  if (typeof texto !== 'string') return null;
-  const sinCercas = texto.replace(/```(?:json)?/gi, '');
-  const inicio = sinCercas.indexOf('{');
-  if (inicio === -1) return null;
-
-  let profundidad = 0;
-  let enCadena = false;
-  let escapado = false;
-
-  for (let i = inicio; i < sinCercas.length; i++) {
-    const c = sinCercas[i];
-    if (enCadena) {
-      if (escapado) escapado = false;
-      else if (c === '\\') escapado = true;
-      else if (c === '"') enCadena = false;
-      continue;
-    }
-    if (c === '"') enCadena = true;
-    else if (c === '{') profundidad++;
-    else if (c === '}') {
-      profundidad--;
-      if (profundidad === 0) {
-        try {
-          return JSON.parse(sinCercas.slice(inicio, i + 1));
-        } catch (err) {
-          return null;
-        }
-      }
-    }
-  }
-  return null;
-}
-
-/* Normaliza lo que devuelve el modelo: nunca se confía en que respete el
-   schema. Un tema inventado o una reformulación vacía no deben romper la UI. */
-function normalizarRevision(crudo) {
-  if (!crudo || typeof crudo !== 'object') return null;
-
-  const tema = TEMAS.find(function (t) { return t.id === crudo.tema_id; }) || null;
-  const reformulada = typeof crudo.reformulada === 'string' ? crudo.reformulada.trim() : '';
-
-  return {
-    apta: crudo.apta === true,
-    motivo: typeof crudo.motivo === 'string' ? crudo.motivo.trim() : '',
-    reformulada: reformulada || null,
-    tema: tema,
-    motivoTema: typeof crudo.motivo_tema === 'string' ? crudo.motivo_tema.trim() : '',
-  };
-}
 
 async function revisarPregunta(pregunta) {
-  const texto = await llamarGemini(construirPromptRevision(pregunta));
-  const revision = normalizarRevision(extraerJson(texto));
+  const revision = normalizarRevision(extraerJson(await llamarGemini(construirPromptRevision(pregunta))));
   if (!revision) throw new Error('El oráculo no devolvió una revisión legible.');
   return revision;
 }
 
-// Con el razonamiento encendido la respuesta tarda bastante más que antes.
-const TIMEOUT_GEMINI_MS = 60000;
-const PRESUPUESTO_RAZONAMIENTO = 3072;
+// La función del servidor se da 140 s como máximo; el cliente espera un poco más.
+const TIMEOUT_PROXY_MS = 150000;
 
-/* Pide la interpretación al proxy del servidor, donde vive la clave de Gemini.
-   Devuelve null si el proxy no está desplegado, para poder seguir con la clave
-   propia del navegador. */
+/* Pide el texto a la función del servidor, donde vive la clave de Gemini.
+   Devuelve null si no hay sesión o si la función no está desplegada, para
+   seguir con la clave propia. Los rechazos que no se arreglan insistiendo
+   (límite diario, sesión vencida) salen marcados como definitivos. */
 async function llamarProxyInterpretacion(prompt) {
   const cliente = iniciarSupabase();
   if (!cliente || !usuarioActual) return null;
 
-  const { url } = configSupabase();
-  let sesion;
-  try {
-    const res = await cliente.auth.getSession();
-    sesion = res && res.data && res.data.session;
-  } catch (err) {
-    return null;
-  }
+  const res = await cliente.auth.getSession().catch(function () { return null; });
+  const sesion = res && res.data && res.data.session;
   if (!sesion || !sesion.access_token) return null;
 
+  const controlador = new AbortController();
+  const temporizador = setTimeout(function () { controlador.abort(); }, TIMEOUT_PROXY_MS);
   let respuesta;
   try {
-    respuesta = await fetch(url.replace(/\/$/, '') + '/functions/v1/interpretar', {
+    respuesta = await fetch(configSupabase().url.replace(/\/$/, '') + '/functions/v1/interpretar', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: 'Bearer ' + sesion.access_token,
-      },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sesion.access_token },
       body: JSON.stringify({ prompt: prompt }),
+      signal: controlador.signal,
     });
   } catch (err) {
-    // Sin red o función inalcanzable: que decida el camino con clave propia.
-    console.warn('No se pudo contactar el proxy de interpretación:', err);
-    return null;
+    console.warn('No se pudo contactar al servidor del oráculo:', err);
+    if (getApiKey()) return null;
+    throw new Error('No se pudo contactar al servidor del oráculo. Revisa tu conexión.');
+  } finally {
+    clearTimeout(temporizador);
   }
 
-  // La función no existe todavía: se sigue con la clave del navegador.
   if (respuesta.status === 404) return null;
-
   const datos = await respuesta.json().catch(function () { return {}; });
-
   if (!respuesta.ok) {
-    // El límite diario y la sesión vencida son respuestas legítimas del proxy:
-    // no se enmascaran cayendo a la clave propia.
-    if (respuesta.status === 429 || respuesta.status === 401) {
-      throw new Error(datos.error || 'El proxy rechazó la consulta.');
-    }
-    throw new Error(datos.error || ('El proxy respondió con estado ' + respuesta.status + '.'));
+    const mensaje = datos.error || ('El servidor del oráculo respondió con estado ' + respuesta.status + '.');
+    throw respuesta.status < 500 ? errorDefinitivo(mensaje) : new Error(mensaje);
   }
-
-  if (!datos.texto || !datos.texto.trim()) {
-    throw new Error('El proxy devolvió una interpretación vacía.');
-  }
+  if (!datos.texto || !datos.texto.trim()) throw new Error('El servidor devolvió una lectura vacía.');
   return datos.texto;
 }
 
 async function llamarGemini(prompt) {
-  // Primero el proxy: así la clave no viaja al navegador.
   const porProxy = await llamarProxyInterpretacion(prompt);
   if (porProxy) return porProxy;
-
   const apiKey = getApiKey();
-  if (!apiKey) {
-    throw new Error('No hay clave de la API de Gemini configurada.');
-  }
-
-  let ultimoError = null;
-  for (const modelo of GEMINI_MODEL_CANDIDATES) {
-    try {
-      return await llamarGeminiConModelo(modelo, apiKey, prompt, true);
-    } catch (err) {
-      console.error('Fallo el modelo ' + modelo + ':', err);
-      ultimoError = err;
-      // Algunos modelos (p. ej. gemini-flash-lite-latest) rechazan thinkingConfig
-      // con un 400 INVALID_ARGUMENT genérico que no menciona el campo. Ante cualquier
-      // 400 / argumento inválido se reintenta el MISMO modelo sin thinkingConfig
-      // antes de pasar al siguiente candidato.
-      const msg = (err && err.message) || '';
-      if (/thinking|invalid.?argument|INVALID_ARGUMENT|estado 400/i.test(msg)) {
-        try {
-          return await llamarGeminiConModelo(modelo, apiKey, prompt, false);
-        } catch (err2) {
-          console.error('Fallo el modelo ' + modelo + ' también sin thinkingConfig:', err2);
-          ultimoError = err2;
-        }
-      }
-    }
-  }
-  throw ultimoError || new Error('Ningún modelo de Gemini respondió.');
+  if (!apiKey) throw errorDefinitivo('Entra con tu cuenta o agrega tu clave de Gemini para recibir la lectura.');
+  return llamarGeminiConClavePropia(apiKey, prompt);
 }
 
-async function llamarGeminiConModelo(modelo, apiKey, prompt, conThinkingConfig) {
-  const url = construirUrlGemini(modelo) + '?key=' + encodeURIComponent(apiKey);
-  const controlador = new AbortController();
-  const timeoutId = setTimeout(function () { controlador.abort(); }, TIMEOUT_GEMINI_MS);
-
-  let respuesta;
-  try {
-    respuesta = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: Object.assign(
-          {
-            // Baja: es una lectura atada a datos, no escritura creativa. Con 0.6
-            // el modelo se tomaba licencias con las figuras.
-            temperature: 0.4,
-            topP: 0.9,
-            // El razonamiento consume del mismo presupuesto de salida, así que
-            // el tope es PRESUPUESTO_RAZONAMIENTO + lo que ocupa la lectura.
-            maxOutputTokens: conThinkingConfig ? 12288 : 8192,
-          },
-          // Antes iba thinkingBudget: 0, que apaga el razonamiento: el modelo
-          // escribía de corrido sin cruzar Juez, Testigos y casas, y ahí se
-          // "mareaba". Ahora piensa antes de redactar.
-          conThinkingConfig ? { thinkingConfig: { thinkingBudget: PRESUPUESTO_RAZONAMIENTO } } : {}
-        ),
-      }),
-      signal: controlador.signal,
-    });
-  } finally {
-    clearTimeout(timeoutId);
-  }
-
-  if (!respuesta.ok) {
-    let cuerpo = '';
-    try { cuerpo = await respuesta.text(); } catch (e) { /* cuerpo ilegible */ }
-    console.error('Gemini (' + modelo + ') estado ' + respuesta.status + '. Cuerpo de la respuesta:', cuerpo);
-
-    // Mensajes accionables para las dos causas más comunes.
-    let motivo = '';
-    if (respuesta.status === 400 && /API_KEY_INVALID|API key not valid/i.test(cuerpo)) {
-      motivo = ' — Tu clave de la API de Gemini no es válida. Revísala o pega una nueva desde el botón de configuración.';
-    } else if (respuesta.status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(cuerpo)) {
-      motivo = ' — Se agotó la cuota gratuita de tu clave de Gemini. Esperá unos minutos (o hasta mañana) y reintentá.';
-    } else if (respuesta.status === 403) {
-      motivo = ' — Tu clave no tiene permiso para este modelo, o la API de Gemini no está habilitada en tu proyecto.';
-    }
-
-    throw new Error('Gemini (' + modelo + ') respondió con estado ' + respuesta.status + motivo +
-      (motivo ? '' : (cuerpo ? ' — ' + cuerpo.slice(0, 300) : '')));
-  }
-
-  const data = await respuesta.json();
-  const candidato = data.candidates && data.candidates[0];
-  const finishReason = candidato && candidato.finishReason;
-  const partes = candidato && candidato.content && candidato.content.parts;
-
-  if (!partes || !partes.length) {
-    console.error('Gemini (' + modelo + ') sin partes utilizables. finishReason=' + finishReason +
-      '. Respuesta:', JSON.stringify(data).slice(0, 600));
-    throw new Error('Respuesta de Gemini (' + modelo + ') sin contenido utilizable (finishReason=' + finishReason + ').');
-  }
-  if (finishReason === 'MAX_TOKENS') {
-    console.error('Gemini (' + modelo + ') truncó la respuesta por MAX_TOKENS.');
-    throw new Error('Respuesta de Gemini (' + modelo + ') truncada por límite de tokens.');
-  }
-
-  const texto = partes
-    .filter(function (p) { return !p.thought; })
-    .map(function (p) { return p.text || ''; })
-    .join('');
-  if (!texto.trim()) {
-    console.error('Gemini (' + modelo + ') devolvió texto vacío. finishReason=' + finishReason);
-    throw new Error('Respuesta de Gemini (' + modelo + ') con texto vacío.');
-  }
-  return texto;
-}
-
-/* Validación anti-alucinación: toda figura nombrada en el texto debe existir
-   en alguna posición del escudo. Devuelve los nombres de figuras mencionadas
-   que NO están en la tirada (lista vacía = texto válido).
-
-   `escudosPrevios` son los de las consultas anteriores del hilo, y es una
-   relajación deliberada: al seguir un asunto se le PIDE al modelo (regla H2)
-   que nombre el Juez de una tirada anterior para compararlo con el de hoy. Sin
-   esto el validador lo tomaría por alucinación, gastaría los tres intentos y la
-   consulta terminaría sin lectura. Lo que sigue siendo estricto es lo que
-   importa: una figura que no está ni en la tirada de hoy ni en ninguna del hilo
-   se rechaza igual que siempre. */
-function figurasAlucinadas(texto, escudo, escudosPrevios) {
-  const presentes = new Set();
-
-  const agregar = function (e) {
-    e.madres.concat(
-      e.hijas,
-      e.sobrinas,
-      [e.testigoDerecho, e.testigoIzquierdo, e.juez, e.reconciliador]
-    ).forEach(function (p) { presentes.add(figuraPorPuntos(p).nombre); });
-  };
-
-  agregar(escudo);
-  (escudosPrevios || []).forEach(agregar);
-
-  return FIGURAS
-    .filter(function (f) {
-      if (presentes.has(f.nombre)) return false;
-      return new RegExp('\\b' + f.nombre + '\\b').test(texto);
-    })
-    .map(function (f) { return f.nombre; });
-}
-
-/* Heurística: para cada mención de una posición ("Casa 7", "Juez", "Testigo
-   Derecho"…) en la sección "## La lectura", mira las ~180 letras siguientes
-   y comprueba que la primera figura que se nombra ahí sea la que le
-   corresponde a esa posición según el escudo de HOY. Se restringe a esa
-   sección — y solo al escudo de hoy — a propósito: la sección "Respuesta
-   directa" no nombra figuras por regla, y mezclar el hilo daría falsos
-   positivos con las menciones a tiradas anteriores. Es aviso, no bloqueo. */
-function revisarAsignaciones(texto, posiciones) {
-  const avisos = [];
-  const mapa = {};
-  posiciones.forEach(function (p) { mapa[p[0]] = figuraPorPuntos(p[1]).nombre; });
-
-  const marca = '## La lectura';
-  const inicio = texto.indexOf(marca);
-  const textoLectura = inicio === -1 ? texto : texto.slice(inicio);
-
-  Object.keys(mapa).forEach(function (etiqueta) {
-    const re = new RegExp(etiqueta + '([\\s\\S]{0,180})', 'g');
-    let m;
-    while ((m = re.exec(textoLectura)) !== null) {
-      const ventana = m[1];
-      let primera = null;
-      let posMin = Infinity;
-      FIGURAS.forEach(function (f) {
-        const idx = ventana.indexOf(f.nombre);
-        if (idx !== -1 && idx < posMin) { posMin = idx; primera = f.nombre; }
-      });
-      if (primera && primera !== mapa[etiqueta]) {
-        avisos.push(etiqueta + ' es ' + mapa[etiqueta] + ', pero el texto lo asocia a ' + primera + '.');
-      }
-    }
-  });
-
-  return Array.from(new Set(avisos));
-}
-
-/* Avisos que NO bloquean ni disparan reintento (a diferencia de
-   figurasAlucinadas, que sí lo hace): asignaciones cruzadas por posición, y
-   figuras del hilo mencionadas sin aclarar que son de una tirada anterior
-   (la regla H2 pide nombrarlas SOLO si se aclara). */
-function avisosDeInterpretacion(texto, escudo, escudosPrevios, posiciones) {
-  const avisos = [];
-
-  const presentesHoy = new Set();
-  posiciones.forEach(function (p) { presentesHoy.add(figuraPorPuntos(p[1]).nombre); });
-
-  const presentesEnHilo = new Set();
-  (escudosPrevios || []).forEach(function (e) {
-    e.madres.concat(e.hijas, e.sobrinas,
-      [e.testigoDerecho, e.testigoIzquierdo, e.juez, e.reconciliador])
-      .forEach(function (p) {
-        const nombre = figuraPorPuntos(p).nombre;
-        if (!presentesHoy.has(nombre)) presentesEnHilo.add(nombre);
-      });
-  });
-
-  const marcaDeHilo = /aquella tirada|tirada anterior|consulta anterior|en esa consulta|en aquel momento/i;
-  presentesEnHilo.forEach(function (nombre) {
-    const re = new RegExp('\\b' + nombre + '\\b', 'g');
-    let m;
-    let avisado = false;
-    while (!avisado && (m = re.exec(texto)) !== null) {
-      const ventana = texto.slice(Math.max(0, m.index - 80), m.index + 80);
-      if (!marcaDeHilo.test(ventana)) {
-        avisos.push(nombre + ' se menciona sin aclarar que es de una tirada anterior.');
-        avisado = true;
-      }
-    }
-  });
-
-  return avisos.concat(revisarAsignaciones(texto, posiciones));
-}
-
-const MAX_INTENTOS_INTERPRETACION = 3; // 1 intento + 2 reintentos
+const MAX_INTENTOS_INTERPRETACION = 3;
 
 /* Animación de espera: en vez de un texto fijo, se dibuja una figura geomántica
    que va mutando entre las 16, como si el oráculo estuviera tanteando. */
@@ -2277,10 +947,56 @@ async function alternarGuardadoDeConsulta() {
   }
 }
 
+/* Cada pedido lleva un número. Si mientras se espera la respuesta empieza otra
+   consulta u otra interpretación, la respuesta vieja se descarta: sin esto, la
+   lectura de una tirada podía aparecer (y guardarse) sobre otra. */
+let turnoDeInterpretacion = 0;
+
+/* Pide la lectura y la revisa. Si el texto contradice la carta o el veredicto,
+   se devuelve al modelo con los problemas señalados. Con fallos graves nunca
+   se muestra; con un detalle de estilo se acepta solo en el último intento. */
+async function obtenerLectura(consulta, sigueVigente) {
+  const promptBase = construirPrompt(consulta);
+  let correccion = '';
+  let ultimoError = null;
+  let aceptable = null;
+  let fallosDeServicio = 0;
+
+  for (let intento = 1; intento <= MAX_INTENTOS_INTERPRETACION; intento++) {
+    mostrarCargando(true, intento === 1
+      ? 'Consultando al oráculo…'
+      : 'Revisando la lectura (intento ' + intento + ' de ' + MAX_INTENTOS_INTERPRETACION + ')…');
+    let texto;
+    try {
+      texto = (await llamarGemini(promptBase + correccion)).trim();
+    } catch (err) {
+      if (!sigueVigente()) return null;
+      console.error('Intento ' + intento + ' de lectura fallido:', err);
+      ultimoError = err;
+      fallosDeServicio++;
+      if (err.definitivo || fallosDeServicio === 2) break;
+      continue;
+    }
+    if (!sigueVigente()) return null;
+
+    const problemas = problemasDeLectura(texto, consulta);
+    if (!problemas.graves.length && !problemas.leves.length) return texto;
+    if (!problemas.graves.length) aceptable = texto;
+    const todos = problemas.graves.concat(problemas.leves);
+    console.warn('La lectura no pasó la revisión:', todos);
+    ultimoError = new Error('La lectura no respetó la carta: ' + todos.join('; ') + '.');
+    correccion = '\n\nATENCIÓN: tu versión anterior tenía estos problemas. Escríbela de nuevo sin ellos:\n- ' + todos.join('\n- ');
+  }
+  if (aceptable) return aceptable;
+  throw ultimoError;
+}
+
 async function solicitarInterpretacion() {
   const estadoEl = document.getElementById('interpretacion-estado');
   const textoEl = document.getElementById('interpretacion-texto');
   const reintentarBtn = document.getElementById('btn-reintentar');
+  const turno = ++turnoDeInterpretacion;
+  const sigueVigente = function () { return turno === turnoDeInterpretacion; };
 
   estadoEl.hidden = true;
   textoEl.innerHTML = '';
@@ -2289,78 +1005,36 @@ async function solicitarInterpretacion() {
   estado.idConsultaGuardada = null;
   actualizarOfertaDeGuardado();
 
-  const promptBase = construirPrompt();
-  // Al seguir un asunto, el modelo puede nombrar el Juez de una tirada anterior:
-  // se le pide en la regla H2. Esos escudos también cuentan como válidos.
-  const escudosPrevios = estado.hilo
-    ? estado.hilo.consultas.map(escudoDeConsulta)
-    : [];
-  let notaCorrectiva = '';
-  let ultimoError = null;
+  const consulta = {
+    pregunta: estado.pregunta,
+    fecha: estado.fecha,
+    escudo: estado.escudo,
+    dictamen: estado.dictamen,
+    hilo: estado.hilo ? estado.hilo.consultas : [],
+  };
 
-  for (let intento = 1; intento <= MAX_INTENTOS_INTERPRETACION; intento++) {
-    mostrarCargando(true, intento === 1
-      ? 'Consultando al oráculo…'
-      : 'Reintentando (intento ' + intento + ' de ' + MAX_INTENTOS_INTERPRETACION + ')…');
-    try {
-      const texto = (await llamarGemini(promptBase + notaCorrectiva)).trim();
-      if (!texto) {
-        throw new Error('El modelo devolvió una interpretación vacía.');
-      }
-      const alucinadas = figurasAlucinadas(texto, estado.escudo, escudosPrevios);
-      if (alucinadas.length) {
-        notaCorrectiva = '\n\nATENCIÓN: en un intento anterior mencionaste figuras que NO están en esta tirada: ' +
-          alucinadas.join(', ') + '. No las nombres. Usa solo las figuras listadas en los datos de arriba.';
-        throw new Error('La interpretación menciona figuras que no están en el escudo: ' + alucinadas.join(', '));
-      }
-      // Avisos: no bloquean ni reintentan. Van a Sentry como evento informativo
-      // (no una excepción) para medir con qué frecuencia dispara
-      // revisarAsignaciones antes de decidir si hace falta UI para esto.
-      const avisos = avisosDeInterpretacion(texto, estado.escudo, escudosPrevios,
-        posicionesDeEscudo(estado.escudo, estado.escudo.casas));
-      if (avisos.length) {
-        console.warn('Avisos de la interpretación (no bloquean):', avisos);
-        reportarAviso('Avisos en la interpretación (' + avisos.length + ')', {
-          // Todavía sin guardar en este punto del flujo: el id llega null salvo
-          // que sea un reintento sobre una consulta ya guardada.
-          id_consulta: estado.idConsultaGuardada,
-          hubo_hilo: !!estado.hilo,
-          cantidad: avisos.length,
-          avisos: avisos,
-        });
-      }
-
-      estado.interpretacion = texto;
-      mostrarCargando(false);
-      estadoEl.hidden = true;
-      textoEl.innerHTML = renderizarMarkdownBasico(texto);
-      // El guardado es decisión del consultante: se ofrece, no se hace solo.
-      actualizarOfertaDeGuardado();
-      return;
-    } catch (err) {
-      console.error('Intento ' + intento + ' de interpretación fallido:', err);
-      ultimoError = err;
-    }
-  }
-
-  // Todos los intentos fallaron: NO se genera lectura de respaldo. Se muestra el
-  // error y se deja reintentar. La interpretación queda vacía y no se exporta como válida.
-  reportarError(ultimoError || new Error('Sin interpretación tras todos los intentos'),
-    'interpretacion', {
-      intentos: MAX_INTENTOS_INTERPRETACION,
+  try {
+    const texto = await obtenerLectura(consulta, sigueVigente);
+    if (!sigueVigente()) return;
+    // El cálculo se guarda junto con la lectura: así la bitácora dice con qué
+    // reglas se llegó a cada veredicto, aunque las reglas cambien después.
+    estado.interpretacion = texto + '\n\n' + dictamenEnMarkdown(consulta.dictamen);
+    textoEl.innerHTML = renderizarMarkdownBasico(texto);
+  } catch (ultimoError) {
+    if (!sigueVigente()) return;
+    // No hay lectura de respaldo: se muestra el error y se deja reintentar. El
+    // veredicto calculado sigue en pantalla, porque no depende del modelo.
+    reportarError(ultimoError, 'interpretacion', {
       hubo_sesion: !!usuarioActual,
       hubo_clave_propia: !!getApiKey(),
     });
-
-  estado.interpretacion = '';
+    estadoEl.hidden = false;
+    estadoEl.textContent = 'No se pudo obtener la lectura. ' + ultimoError.message +
+      ' El veredicto de arriba está calculado y es válido.';
+    reintentarBtn.hidden = false;
+  }
   mostrarCargando(false);
   actualizarOfertaDeGuardado();
-  estadoEl.hidden = false;
-  estadoEl.textContent = 'No se pudo obtener la interpretación del oráculo tras ' +
-    MAX_INTENTOS_INTERPRETACION + ' intentos. Revisá tu conexión o tu clave y reintentá.' +
-    (ultimoError ? ' Último error: ' + ultimoError.message : '');
-  textoEl.innerHTML = '';
-  reintentarBtn.hidden = false;
 }
 
 /* Marcas dentro de una línea: negritas, cursivas y código. Las negritas se
@@ -2469,13 +1143,15 @@ function renderizarMarkdownBasico(texto) {
    EXPORTAR A MARKDOWN
    ========================================================================== */
 
+function figuraConCalidad(puntos, temaId) {
+  const nombre = figuraPorPuntos(puntos).nombre;
+  return nombre + ' (' + nombreDeCalidad(calidadGeneral(nombre, temaId)) + ')';
+}
+
 function construirMarkdownExport() {
   const e = estado.escudo;
   const fechaTexto = estado.fecha.toLocaleString('es-ES');
-  const nombreDe = function (puntos) {
-    const f = figuraPorPuntos(puntos);
-    return f.nombre + ' (' + f.naturaleza.replace('-', ' ') + ')';
-  };
+  const nombreDe = function (puntos) { return figuraConCalidad(puntos, estado.tema.id); };
 
   const lineas = [];
   lineas.push('# Consulta de geomancia');
@@ -2511,7 +1187,8 @@ function construirMarkdownExport() {
   lineas.push('');
   lineas.push('## Interpretación');
   lineas.push('');
-  lineas.push(estado.interpretacion || '⚠ (sin interpretación — la consulta al modelo no terminó o falló; este registro no es válido para la bitácora)');
+  lineas.push(estado.interpretacion ||
+    '⚠ (sin lectura: la consulta al modelo no terminó o falló)\n\n' + dictamenEnMarkdown(estado.dictamen));
   lineas.push('');
   lineas.push('## Verificación posterior');
   lineas.push('');
@@ -2655,12 +1332,14 @@ function mostrarErrorSesion(mensaje) {
 }
 
 const MENSAJES_ERROR_AUTH = {
-  otp_expired: 'Ese enlace ya venció o fue usado. Entrá con tu email y contraseña.',
-  access_denied: 'El enlace no pudo validarse. Entrá con tu email y contraseña.',
+  otp_expired: 'Ese enlace ya venció o fue usado. Entra con tu email y contraseña.',
+  access_denied: 'El enlace no pudo validarse. Entra con tu email y contraseña.',
 };
 
 // Recupera la sesión existente (el enlace de acceso vuelve con el token en la
 // URL) y queda escuchando los cambios de sesión.
+let sesionLista = Promise.resolve();
+
 function inicializarSesion() {
   const cliente = iniciarSupabase();
   if (!cliente) {
@@ -2676,7 +1355,7 @@ function inicializarSesion() {
   const params = parametrosDeRetornoAuth();
   const veniaDeUnEnlace = !!(params.access_token || params.code || params.error || params.error_code);
 
-  cliente.auth.getSession().then(function (res) {
+  sesionLista = cliente.auth.getSession().then(function (res) {
     usuarioActual = (res && res.data && res.data.session && res.data.session.user) || null;
     actualizarUiSesion();
 
@@ -2696,10 +1375,12 @@ function inicializarSesion() {
     mostrarErrorSesion(
       conocido ||
       ('No se pudo iniciar sesión con el enlace' + (codigo ? ' (' + codigo + ')' : '') + '. ' +
-       (detalle || 'Entrá con tu email y contraseña.'))
+       (detalle || 'Entra con tu email y contraseña.'))
     );
     mostrarPantalla('pantalla-sesion');
     limpiarUrlDeAuth();
+  }).catch(function (err) {
+    console.warn('No se pudo recuperar la sesión:', err);
   });
 }
 
@@ -2734,7 +1415,7 @@ function credencialesDelFormulario() {
   const errorEl = document.getElementById('error-email');
 
   if (!email || email.indexOf('@') < 1 || email.indexOf('.') < 0) {
-    errorEl.textContent = 'Escribí un email válido.';
+    errorEl.textContent = 'Escribe un email válido.';
     errorEl.hidden = false;
     return null;
   }
@@ -2753,27 +1434,27 @@ function mensajeDeErrorAuth(err) {
   const codigo = (err && err.code) || '';
   const texto = (err && err.message) || '';
   if (codigo === 'invalid_credentials' || /Invalid login credentials/i.test(texto)) {
-    return 'Email o contraseña incorrectos. Si todavía no tenés cuenta, tocá "crear una".';
+    return 'Email o contraseña incorrectos. Si todavía no tienes cuenta, toca "crear una".';
   }
   if (codigo === 'user_already_exists' || /already registered/i.test(texto)) {
-    return 'Ya existe una cuenta con ese email. Entrá con su contraseña. ' +
-      'Si la cuenta vieja se creó con enlace mágico y no tiene contraseña, borrala en Supabase (Authentication → Users) y volvé a crearla.';
+    return 'Ya existe una cuenta con ese email. Entra con su contraseña. ' +
+      'Si la cuenta vieja se creó con enlace mágico y no tiene contraseña, bórrala en Supabase (Authentication → Users) y vuelve a crearla.';
   }
   if (codigo === 'weak_password' || /Password should be/i.test(texto)) {
-    return 'La contraseña es demasiado débil: usá al menos 6 caracteres.';
+    return 'La contraseña es demasiado débil: usa al menos 6 caracteres.';
   }
   if (codigo === 'email_address_invalid' || /invalid.*email/i.test(texto)) {
-    return 'Supabase rechazó ese email. Probá con otra dirección.';
+    return 'Supabase rechazó ese email. Prueba con otra dirección.';
   }
   if (/signups not allowed|Signup is disabled/i.test(texto)) {
-    return 'El registro está desactivado en Supabase. Activá "Allow new users to sign up" en Authentication → Sign In / Providers.';
+    return 'El registro está desactivado en Supabase. Activa "Allow new users to sign up" en Authentication → Sign In / Providers.';
   }
   if ((err && err.name === 'QuotaExceededError') || /quota has been exceeded|exceeded the quota/i.test(texto)) {
     return 'El almacenamiento de este navegador está lleno, así que no se pudo guardar la sesión. ' +
-      'Probá de nuevo: ahora la sesión sigue en memoria. Para que quede guardada, liberá espacio del navegador.';
+      'Prueba de nuevo: ahora la sesión sigue en memoria. Para que quede guardada, libera espacio del navegador.';
   }
   if (codigo === 'over_request_rate_limit' || /rate limit/i.test(texto) || (err && err.status === 429)) {
-    return 'Demasiados intentos seguidos. Esperá unos minutos y volvé a probar.';
+    return 'Demasiados intentos seguidos. Espera unos minutos y vuelve a probar.';
   }
   return texto || 'No se pudo completar la operación.';
 }
@@ -2828,13 +1509,6 @@ function fechaLegible(iso) {
   }
 }
 
-const ETIQUETAS_ACIERTO = {
-  acerto: 'Acertó',
-  parcial: 'Parcial',
-  fallo: 'Falló',
-  sin_verificar: 'Sin verificar',
-};
-
 /* Filtro y orden elegidos. Viven en memoria a propósito: la app no guarda
    estado de lectura en localStorage. */
 let filtroTemaBitacora = '';
@@ -2873,8 +1547,8 @@ function agruparEnHilos(consultas) {
 }
 
 /* Ordena por la última actividad del hilo, no por la fecha de la tirada: una
-   consulta vieja que acabás de repreguntar vuelve arriba, que es donde la
-   estás buscando. */
+   consulta vieja que se acaba de retomar vuelve arriba, que es donde se
+   la busca. */
 function ordenarHilos(hilos, orden) {
   const copia = hilos.slice();
   if (orden === 'antiguas') {
@@ -3055,6 +1729,7 @@ function crearTarjetaBitacora(consulta, seguimientos) {
   interp.innerHTML = renderizarMarkdownBasico(consulta.interpretacion);
   cuerpo.appendChild(interp);
 
+  agregarNotasDeLecturaAntigua(cuerpo, consulta);
   cuerpo.appendChild(crearEscudoDeConsulta(consulta));
   cuerpo.appendChild(crearFormularioVerificacion(consulta));
 
@@ -3077,6 +1752,39 @@ function crearTarjetaBitacora(consulta, seguimientos) {
   cuerpo.appendChild(crearBorradoDeEntrada(consulta, item));
   item.appendChild(cuerpo);
   return item;
+}
+
+/* Las lecturas anteriores al dictamen calculado no se tocan: se muestran tal
+   cual, con el veredicto de las reglas actuales al lado y, si nombran figuras
+   que no están en su escudo, con un aviso. */
+function agregarNotasDeLecturaAntigua(cuerpo, consulta) {
+  if ((consulta.interpretacion || '').indexOf('## Cómo se calculó') !== -1) return;
+
+  const ajenas = figurasAjenasEnGuardada(consulta);
+  if (ajenas.length) {
+    const aviso = document.createElement('p');
+    aviso.className = 'aviso-lectura-antigua';
+    aviso.textContent = 'Esta lectura se escribió con la tabla de figuras antigua y nombra figuras que no están en tu escudo (' +
+      ajenas.join(', ') + '). El escudo guardado es correcto.';
+    cuerpo.appendChild(aviso);
+  }
+
+  try {
+    const escudo = escudoDeConsulta(consulta);
+    if (verificarEscudo(escudo).length) return;
+    const bloque = document.createElement('details');
+    bloque.className = 'bloque-recalculo';
+    const titulo = document.createElement('summary');
+    titulo.textContent = 'Veredicto con las reglas actuales';
+    bloque.appendChild(titulo);
+    const cont = document.createElement('div');
+    cont.className = 'dictamen';
+    pintarDictamenEn(cont, dictaminar(escudo, consulta.tema_id, sentidoSugerido(consulta.pregunta)));
+    bloque.appendChild(cont);
+    cuerpo.appendChild(bloque);
+  } catch (err) {
+    console.warn('No se pudo recalcular el veredicto de la consulta', consulta.id, err);
+  }
 }
 
 /* Tarjeta de un paso del hilo. Clase distinta de la tarjeta raíz a propósito:
@@ -3109,6 +1817,7 @@ function crearTarjetaSeguimiento(consulta, contenedorHilo) {
   interp.innerHTML = renderizarMarkdownBasico(consulta.interpretacion);
   cuerpo.appendChild(interp);
 
+  agregarNotasDeLecturaAntigua(cuerpo, consulta);
   cuerpo.appendChild(crearEscudoDeConsulta(consulta));
   cuerpo.appendChild(crearFormularioVerificacion(consulta));
   cuerpo.appendChild(crearBorradoDeEntrada(consulta, item));
@@ -3180,10 +1889,6 @@ function crearBotonSeguirAsunto(consulta) {
 let consultasCargadas = [];
 
 function bitacoraAMarkdown(consultas) {
-  const nombreDe = function (puntos) {
-    const f = figuraPorPuntos(puntos);
-    return f.nombre + ' (' + f.naturaleza.replace('-', ' ') + ')';
-  };
   const hilos = agruparEnHilos(consultas);
   const cuantosSeguimientos = hilos.reduce(function (n, h) { return n + h.seguimientos.length; }, 0);
 
@@ -3207,6 +1912,7 @@ function bitacoraAMarkdown(consultas) {
   /* Cada paso de un hilo es una tirada propia, así que se escribe con el mismo
      detalle que una consulta suelta. `titulo` distingue la raíz del seguimiento. */
   const escribirConsulta = function (c, titulo) {
+    const nombreDe = function (puntos) { return figuraConCalidad(puntos, c.tema_id); };
     lineas.push(titulo);
     lineas.push('');
     lineas.push('**Fecha:** ' + fechaLegible(c.creada_en));
@@ -3305,15 +2011,7 @@ function exportarBitacoraJson() {
 /* Redibuja el escudo y las 12 casas de una consulta guardada, para poder
    auditar contra qué figuras se escribió la interpretación. */
 function crearEscudoDeConsulta(consulta) {
-  const escudo = {
-    madres: consulta.madres,
-    hijas: consulta.hijas,
-    sobrinas: consulta.sobrinas,
-    testigoDerecho: consulta.testigo_derecho,
-    testigoIzquierdo: consulta.testigo_izquierdo,
-    juez: consulta.juez,
-    reconciliador: consulta.reconciliador,
-  };
+  const escudo = escudoDeConsulta(consulta);
 
   const envoltorio = document.createElement('div');
 
@@ -3355,7 +2053,7 @@ function crearEscudoDeConsulta(consulta) {
   detCasas.addEventListener('toggle', function () {
     if (detCasas.open && !casasPintadas) {
       try {
-        pintarCartaCasasEn(contCasas, consulta.casas, consulta.casa_tema);
+        pintarCartaCasasEn(contCasas, consulta.casas, consulta.casa_tema, consulta.tema_id);
         casasPintadas = true;
       } catch (err) {
         contCasas.textContent = 'No se pudo dibujar la carta de casas guardada.';
@@ -3417,7 +2115,7 @@ function crearBorradoDeEntrada(consulta, item) {
         estado.idConsultaGuardada = null;
         actualizarOfertaDeGuardado();
       }
-      // La base borra el hilo en cascada; acá hay que sacarlo de la copia local.
+      // La base borra el hilo en cascada; aquí hay que sacarlo de la copia local.
       consultasCargadas = consultasCargadas.filter(function (c) {
         return c.id !== consulta.id && c.origen_id !== consulta.id;
       });
@@ -3592,6 +2290,8 @@ function mostrarPanelRevision(revision) {
       const input = document.getElementById('input-pregunta');
       input.value = revision.reformulada;
       actualizarContadorPregunta();
+      if (revision.sentido) fijarSentido(revision.sentido);
+      else actualizarSentido();
     }));
   }
 
@@ -3612,8 +2312,18 @@ function mostrarPanelRevision(revision) {
 
     panel.appendChild(crearBotonAplicar('Usar este tema', function () {
       select.value = revision.tema.id;
+      actualizarSentido();
     }));
   }
+
+  // Sin reformulación, el sentido del "sí" se corrige solo: queda a la vista.
+  if (!revision.reformulada && revision.sentido) fijarSentido(revision.sentido);
+}
+
+function fijarSentido(sentido) {
+  sentidoElegidoAMano = true;
+  document.getElementById('select-sentido').value = sentido;
+  actualizarSentido();
 }
 
 async function revisarPreguntaDesdeFormulario() {
@@ -3645,7 +2355,7 @@ async function revisarPreguntaDesdeFormulario() {
     aviso.className = 'revision-motivo';
     // La revisión es opcional: si falla, la consulta puede seguir igual.
     aviso.textContent = 'No se pudo revisar la pregunta (' + err.message +
-      '). Podés tirar igual con la pregunta tal como está.';
+      '). Puedes tirar igual con la pregunta tal como está.';
     panel.appendChild(aviso);
   } finally {
     boton.disabled = false;
@@ -3671,7 +2381,9 @@ function irAPantallaPregunta() {
     actualizarContadorPregunta();
     // La revisión anterior ya no aplica a una pregunta nueva.
     ocultarPanelRevision();
+    sentidoElegidoAMano = false;
   }
+  actualizarSentido();
   document.getElementById('error-pregunta').hidden = true;
   actualizarCartelHilo();
   mostrarPantalla('pantalla-pregunta');
@@ -3688,12 +2400,14 @@ function reiniciarConsulta(mantenerPregunta) {
     // (mantenerPregunta) no: eso sigue siendo el mismo paso del asunto.
     salirDelHilo();
   }
+  turnoDeInterpretacion++; // lo que venga en camino ya no corresponde
   estado.lineas = [];
   estado.escudo = null;
+  estado.dictamen = null;
   estado.interpretacion = '';
   estado.idConsultaGuardada = null;
   estado.fecha = null;
-  detenerAnimacionOraculo();
+  mostrarCargando(false);
   document.getElementById('barra-calculo-relleno').style.width = '0%';
   mostrarPantalla('pantalla-inicio');
 }
@@ -3727,7 +2441,7 @@ function actualizarCartelHilo() {
     const ultima = pasos[pasos.length - 1];
 
     cartel.innerHTML =
-      '<p class="cartel-hilo-titulo">Seguís este asunto</p>' +
+      '<p class="cartel-hilo-titulo">Sigues este asunto</p>' +
       '<p class="cartel-hilo-pregunta"></p>' +
       '<p class="cartel-hilo-meta"></p>';
     cartel.querySelector('.cartel-hilo-pregunta').textContent = '«' + raiz.pregunta + '»';
@@ -3914,7 +2628,12 @@ function inicializar() {
   poblarSelectTemas();
   inicializarSesion();
 
-  alTocar('input-pregunta', actualizarContadorPregunta, 'input');
+  alTocar('input-pregunta', function () {
+    actualizarContadorPregunta();
+    actualizarSentido();
+  }, 'input');
+  alTocar('select-tema', actualizarSentido, 'change');
+  alTocar('select-sentido', function () { sentidoElegidoAMano = true; }, 'change');
   alTocar('btn-revisar-pregunta', revisarPreguntaDesdeFormulario);
   actualizarContadorPregunta();
 
@@ -3972,10 +2691,15 @@ function inicializar() {
     mostrarPantalla('pantalla-inicio');
   });
 
-  alTocar('btn-comenzar', function () {
+  alTocar('btn-comenzar', async function () {
     // Empezar de cero desde el inicio nunca continúa un asunto.
     salirDelHilo();
-    if (!getApiKey()) {
+    // Con cuenta no hace falta clave: la lectura pasa por el servidor. Si la
+    // sesión todavía se está recuperando, se espera un momento.
+    if (!usuarioActual && !getApiKey()) {
+      await Promise.race([sesionLista, new Promise(function (r) { setTimeout(r, 2500); })]);
+    }
+    if (!usuarioActual && !getApiKey()) {
       abrirPantallaClave('pantalla-pregunta');
       return;
     }
@@ -4002,15 +2726,19 @@ function inicializar() {
   alTocar('btn-a-generacion', function () {
     const texto = document.getElementById('input-pregunta').value.trim();
     const errorEl = document.getElementById('error-pregunta');
-    if (!texto) {
+    const temaId = document.getElementById('select-tema').value;
+    if (!texto || !temaId) {
+      errorEl.textContent = !texto
+        ? 'Escribe una pregunta antes de continuar.'
+        : 'Elige el tema: define qué casa responde tu pregunta.';
       errorEl.hidden = false;
       return;
     }
     errorEl.hidden = true;
     estado.pregunta = texto;
     estado.preguntaConsumida = true;
-    const temaId = document.getElementById('select-tema').value;
     estado.tema = TEMAS.find(function (t) { return t.id === temaId; }) || TEMAS[TEMAS.length - 1];
+    estado.sentido = document.getElementById('select-sentido').value || 'concretar';
     mostrarPantalla('pantalla-generacion');
     iniciarGeneracion();
   });
@@ -4048,38 +2776,10 @@ if (typeof document !== 'undefined') {
   });
 }
 
-/* ==========================================================================
-   EXPORTS PARA VERIFICACIÓN (Node) — no afecta la ejecución en el navegador
-   ========================================================================== */
-
+/* Para los tests en Node. No afecta al navegador. */
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    FIGURAS: FIGURAS,
-    CASAS: CASAS,
-    TEMAS: TEMAS,
-    figuraPorPuntos: figuraPorPuntos,
-    sumaFila: sumaFila,
-    sumaFiguras: sumaFiguras,
-    transponerHijas: transponerHijas,
-    calcularEscudo: calcularEscudo,
-    figurasAlucinadas: figurasAlucinadas,
     limpiarDatosSensibles: limpiarDatosSensibles,
     limpiarEventoSentry: limpiarEventoSentry,
-    extraerJson: extraerJson,
-    normalizarRevision: normalizarRevision,
-    describirFigura: describirFigura,
-    posicionesDeEscudo: posicionesDeEscudo,
-    detectarRepeticiones: detectarRepeticiones,
-    repeticionesReales: repeticionesReales,
-    reconciliadorInformativo: reconciliadorInformativo,
-    calcularPerfeccion: calcularPerfeccion,
-    valenciaPara: valenciaPara,
-    VALENCIA: VALENCIA,
-    bloquesDeTirada: bloquesDeTirada,
-    verificarEscudo: verificarEscudo,
-    revisarAsignaciones: revisarAsignaciones,
-    avisosDeInterpretacion: avisosDeInterpretacion,
-    escudoDeConsulta: escudoDeConsulta,
-    interpretacionDesactualizada: interpretacionDesactualizada,
   };
 }
